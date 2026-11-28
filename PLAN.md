@@ -168,6 +168,21 @@ dotnet-crap 0.1.0 with a pinned checksum); full suite 36/36 with real ts-crap
 - Scanners are located lazily: a missing dotnet-crap matters only when C#
   files changed. For a mixed diff, the error's hint suggests `language`.
 
+### M7 — Current stack and mutation evidence — done
+
+- dotnet-crap 0.4.0 and newer report executable lines with missing coverage
+  points separately from lines with zero hits. The wrapper exposes both.
+- `mutationReport` supports existing Oximut JSON through the TypeScript
+  scanner. Mutation gate failures and per-function outcomes appear alongside
+  file coverage and CRAP scores in both Pi and MCP.
+- The current stack passed all 40 tests locally with Pi 1.7.0, ts-crap 3.0.0,
+  and dotnet-crap 1.0.0. The minimum scanner versions passed all 37 applicable
+  tests. The CI workflow covers both pairs and runs Pi on the current pair.
+- An isolated ts-crap patch accepts stable Oximut reports that count timeouts
+  as detected. A timeout fixture returned matching results in Pi and MCP with
+  the patched scanner. The released scanner accepts compatible reports without
+  that timeout case.
+
 ## Out of scope
 
 - Editing code or writing tests on the agent's behalf.

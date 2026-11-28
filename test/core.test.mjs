@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFile, writeFile, mkdir, copyFile, rm, access } from "node:fs/promises";
+import { readFile, writeFile, mkdir, copyFile, rm, access, symlink } from "node:fs/promises";
 import path from "node:path";
 import { analyzeChanges, toErrorResult, formatAnswer, coverageToPass, MAX_RESULT_BYTES } from "../core/analyze.mjs";
 import { tsCrap } from "../core/ts-crap.mjs";
@@ -231,6 +231,51 @@ test("ranking: gate failures first, then score, with deterministic tie-breaks", 
   assert.deepEqual(first.functions.map(item => item.rank), [1, 2, 3, 4, 5, 6]);
   assert.match(first.functions[0].missing, /Complexity 11 alone exceeds the threshold 10/);
   assert.deepEqual(await analyze(), first, "repeated runs give identical answers");
+}));
+
+test("mutation evidence can fail a function below the CRAP threshold", () => withFake({ "seed.txt": "base" }, async ({ r, analyze, setReport, argsLog }) => {
+  await r.write("src/a.ts", LINES(3));
+  await r.write("evidence/mutants.json", "{}");
+  const row = { path: "src/a.ts", name: "price", line: 1, end_line: 3, complexity: 1, crap: 2, failed: true };
+  const mutation = {
+    tool: "oximut", report_schema_version: 1, run_complete: false, mutators: "subset",
+    functions: [{
+      path: "src/a.ts", name: "price", line: 1, column: 1, identity: "0".repeat(64),
+      evidence: "scored", mutants: 4, killed: 1, survived: 1, no_coverage: 1, timeout: 1,
+      invalid: 0, infrastructure_error: 0, resource_exhausted: 0, skipped: 0, failed: true,
+    }],
+  };
+  await setReport(report([row], { mutation }));
+  const options = { mutationReport: "evidence/mutants.json" };
+  const modern = { FAKE_VERSION: "ts-crap 3.0.0", FAKE_EXIT: "1" };
+  const answer = await analyze(options, modern);
+  assert.deepEqual(answer.scanners[0].mutation, { tool: "oximut", runComplete: false, mutatorScope: "subset" });
+  assert.equal(answer.totals.failingChangedFunctions, 1);
+  assert.equal(answer.functions[0].crap, 2);
+  assert.deepEqual(answer.functions[0].mutation, {
+    evidence: "scored", killed: 1, survived: 1, noCoverage: 1, timedOut: 1, equivalent: 0, otherInconclusive: 0, failsGate: true,
+  });
+  assert.match(formatAnswer(answer), /Oximut mutation gate: FAIL \(1 survived, 1 not reached, 1 timed out, 1 killed\)/);
+  assert.doesNotMatch(answer.functions[0].missing, /It needs at least/);
+  assert.ok(answer.notes.some(note => /Oximut evidence is partial/.test(note)));
+  const args = JSON.parse((await readFile(argsLog, "utf8")).trim());
+  assert.equal(args[args.indexOf("--mutation-report") + 1], path.join(r.root, "evidence/mutants.json"));
+  await assert.rejects(analyze(options), failsWith("scanner_too_old"));
+  await assert.rejects(analyze(options, { ...modern, FAKE_EXIT: "2", FAKE_STDERR: "error: Oximut score denominator does not match its mutants" }),
+    failsWith("mutation_report_invalid"));
+  await setReport(report([row], { mutation: { ...mutation, functions: [{ ...mutation.functions[0], name: "misaligned" }] } }));
+  await assert.rejects(analyze(options, modern), failsWith("invalid_scanner_output"));
+  await setReport(report([row]));
+  await assert.rejects(analyze(options, modern), failsWith("invalid_scanner_output"));
+}));
+
+test("mutation reports must be regular files inside the project and require TypeScript", () => withFake({ "seed.txt": "base" }, async ({ r, analyze, fake }) => {
+  await symlink(fake.bin, path.join(r.root, "external"), "dir");
+  await assert.rejects(analyze({ mutationReport: "../mutants.json" }), failsWith("invalid_argument"));
+  await assert.rejects(analyze({ mutationReport: "mutants.json", language: "csharp" }), failsWith("invalid_argument"));
+  await assert.rejects(analyze({ mutationReport: "external/ts-crap" }), failsWith("mutation_report_not_found"));
+  await r.write("mutants.json", "{}");
+  assert.match((await analyze({ mutationReport: "mutants.json" })).notes.join("\n"), /no changed TypeScript files were selected/);
 }));
 
 test("output larger than the bound is cut by rank, never by order of arrival", () => withFake({}, async ({ r, analyze, setReport }) => {
