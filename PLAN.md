@@ -67,9 +67,11 @@ arguments, which are a closed set. Verified on Pi 1.5.2: `test/pi.test.mjs`
 runs a real `pi --mode json -e …` session (no discovered extensions, no
 context files, no session file, offline) with a scripted model built on Pi's
 own faux provider, and checks the ranked answer, an unknown argument, an
-invalid limit and a missing scanner. A run with the configured real model
-loaded the tool and its guidelines into the system prompt but stopped at the
-provider (subscription usage limit), so model-driven tool choice is unverified.
+invalid limit and a missing scanner. A follow-up on Pi 1.6.1 passed the full
+36-test suite with both real scanners, including the direct and MCP Pi tests.
+In a separate live session on a TypeScript fixture, GPT-6.2-Sol chose
+`changed_risk` as its first tool call from a plain-language risk question.
+It reported the worst-case score and explained the missing coverage evidence.
 *Correction:* the test must remove `NODE_TEST_CONTEXT` from Pi's environment,
 or Pi, being a Node program, reports to the test runner and the results vanish.
 

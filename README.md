@@ -159,7 +159,7 @@ not crashes.
 
 ## Pi extension
 
-Checked against Pi 1.5.2.
+Checked against Pi 1.5.2 and 1.6.1.
 
 Try it for one session. Nothing is installed:
 
@@ -260,6 +260,11 @@ files and no session file, plus a test-only extension that drives the session
 with Pi's own faux provider. They make no network calls and need no
 credentials. One test reaches the MCP server through Pi's built-in MCP client,
 registered for that session only, and scores a mixed TypeScript and C# change.
+
+In a separate live-model check on Pi 1.6.1, GPT-6.2-Sol chose `changed_risk`
+as its first tool call after being asked which changed functions were riskiest
+and what tests were missing. It used the TypeScript scan to report the
+worst-case score and explained that coverage evidence was unavailable.
 
 ## Extension points
 
