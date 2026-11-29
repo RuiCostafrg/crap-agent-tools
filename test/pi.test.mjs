@@ -84,33 +84,41 @@ test("Pi session over MCP: Pi's own MCP client reaches the server and gets the s
 
 test("Pi and MCP return the same TypeScript mutation evidence", { skip }, async (t) => {
   const version = execFileSync(realScanner, ["--version"], { encoding: "utf8" });
-  const [, major, minor] = /^ts-crap (\d+)\.(\d+)/.exec(version) ?? [];
-  if (Number(major) === 2 && Number(minor) < 6) {
+  const [major, minor, patch] = version.match(/^ts-crap (\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number) ?? [];
+  if (major === 2 && minor < 6) {
     t.skip("mutation evidence needs ts-crap 2.6.0 or newer");
     return;
   }
   const relative = "src/flag.ts";
-  const source = "export function enabled() { return true; }\n";
+  const supportsTimeouts = major > 3 || (major === 3 && (minor > 0 || patch >= 1));
+  const source = "export function enabled() { const fallback = false; return true; }\n";
   const r = await repo({ [relative]: source.replace("true", "false") });
   t.after(() => r.cleanup());
   await r.write(relative, source);
   const file = path.join(r.root, relative);
-  const offset = source.indexOf("true");
   const position = offset => ({ offset, line: 1, column: offset + 1 });
   const tests = { passed: 1, failed: 0, skipped: 0 };
+  const mutant = (id, original, replacement, outcome) => {
+    const offset = source.indexOf(original);
+    return {
+      id: id.repeat(64), file, operator: "boolean-literal", original, replacement, outcome, tests, errors: [],
+      location: { start: position(offset), end: position(offset + original.length) },
+    };
+  };
+  const mutants = [mutant("a", "true", "false", "survived")];
+  if (supportsTimeouts) mutants.push(mutant("b", "false", "true", "timeout"));
+  const timeout = Number(supportsTimeouts);
   await r.write("oximut.json", JSON.stringify({
     schemaVersion: 1,
     runId: "pi-mutation-fixture", cache: {}, resources: {}, diagnostics: [],
     baseline: { protocol: 1, outcome: "passed", tests, errors: [] },
-    sources: [{ file, sha256: createHash("sha256").update(source).digest("hex"), mutants: 1 }],
+    sources: [{ file, sha256: createHash("sha256").update(source).digest("hex"), mutants: mutants.length }],
     mutators: { selection: "all", families: ["boolean-literal"] },
-    mutants: [{
-      id: "a".repeat(64), file, operator: "boolean-literal", original: "true", replacement: "false",
-      location: { start: position(offset), end: position(offset + 4) }, outcome: "survived", tests, errors: [],
-    }],
+    mutants,
     summary: {
-      total: 1, killed: 0, survived: 1, noCoverage: 0, invalid: 0, timeout: 0,
-      infrastructureError: 0, resourceExhausted: 0, skipped: 0, detected: 0, scoreDenominator: 1, score: 0, complete: true,
+      total: mutants.length, killed: 0, survived: 1, noCoverage: 0, invalid: 0, timeout,
+      infrastructureError: 0, resourceExhausted: 0, skipped: 0, detected: timeout,
+      scoreDenominator: mutants.length, score: supportsTimeouts ? 50 : 0, complete: true,
     },
   }));
   const { NODE_TEST_CONTEXT, ...base } = process.env;
@@ -125,5 +133,6 @@ test("Pi and MCP return the same TypeScript mutation evidence", { skip }, async 
   assert.equal(item.crap, 2);
   assert.equal(item.failsGate, true);
   assert.equal(item.mutation.survived, 1);
-  assert.match(item.missing, /Oximut mutation gate: FAIL \(1 survived\)/);
+  assert.equal(item.mutation.timedOut, timeout);
+  assert.match(item.missing, /Oximut mutation gate: FAIL \(1 survived/);
 });
