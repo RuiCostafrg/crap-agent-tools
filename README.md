@@ -54,7 +54,7 @@ Status: early. It is not published to npm; use it from a clone. MIT licensed.
 
   With dotnet-crap 0.4.0 or newer, `unevidencedLines` identifies executable
   lines that had no coverage point and counted as uncovered. Explicit zero
-  hits appear separately in `uncoveredLines`.
+  hits appear separately in `uncoveredLines` for partially covered functions.
 
   For a function failing the CRAP threshold, the answer also gives the coverage it needs to pass.
   If its complexity alone exceeds the threshold, the answer says more tests
@@ -134,7 +134,7 @@ All arguments are optional, and unknown arguments are rejected.
 | `limit` | `10` | Maximum number of functions to return (1 to 50). |
 | `threshold` | ts-crap: project config, else 10. dotnet-crap: 10 | CRAP threshold, applied to every scanner. |
 | `coverage` | none | Native coverage JSON relative to the project root. A path when one language changed; `{"typescript": "...", "csharp": "..."}` when both did. |
-| `mutationReport` | none | An existing Oximut JSON report relative to the project root. Applies to TypeScript. |
+| `mutationReport` | none | An existing Oximut JSON report relative to the project root. Rejected with `language: "csharp"` and unused when no TypeScript files are selected. |
 | `language` | `auto` | `auto`: every language with changed files. `typescript` or `csharp`: only that one. |
 | `scope` | `changed` | `changed`: only the functions that own a changed line. `files`: every function in the changed files. |
 
@@ -145,9 +145,11 @@ For C#, use `dotnet-crap collect --root "$PWD" --output "$PWD/coverage/cs.json" 
 Both bind coverage to the exact source bytes, so editing a file after collecting
 coverage gives `coverage_stale`.
 
+Oximut runs your tests against small code changes to see which faults the
+tests detect. Generate its JSON report in the same checkout using the
+[Oximut report guide](https://github.com/RuiCostafrg/oximut/blob/v1.0.0/docs/report-schema.md#reproducible-report-commands).
 Use `{"mutationReport":"coverage/oximut.json"}` to include the separate
-TypeScript mutation gate. Collect the Oximut report on the same checkout
-before calling the tool. The result includes per-function outcome counts
+TypeScript mutation gate. The result includes per-function outcome counts
 and marks incomplete or filtered mutation evidence. Mutation gate failures
 rank with CRAP threshold failures. The CRAP score itself uses line coverage.
 

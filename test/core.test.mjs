@@ -260,10 +260,12 @@ test("mutation evidence can fail a function below the CRAP threshold", () => wit
   assert.ok(answer.notes.some(note => /Oximut evidence is partial/.test(note)));
   const args = JSON.parse((await readFile(argsLog, "utf8")).trim());
   assert.equal(args[args.indexOf("--mutation-report") + 1], path.join(r.root, "evidence/mutants.json"));
-  await assert.rejects(analyze(options), failsWith("scanner_too_old"));
+  await assert.rejects(analyze(options), { kind: "scanner_too_old", message: /2\.6\.0 for Oximut mutation evidence/ });
   await assert.rejects(analyze(options, { ...modern, FAKE_EXIT: "2", FAKE_STDERR: "error: Oximut score denominator does not match its mutants" }),
     failsWith("mutation_report_invalid"));
   await setReport(report([row], { mutation: { ...mutation, functions: [{ ...mutation.functions[0], name: "misaligned" }] } }));
+  await assert.rejects(analyze(options, modern), failsWith("invalid_scanner_output"));
+  await setReport(report([row], { mutation: { ...mutation, functions: [{ ...mutation.functions[0], timeout: 0 }] } }));
   await assert.rejects(analyze(options, modern), failsWith("invalid_scanner_output"));
   await setReport(report([row]));
   await assert.rejects(analyze(options, modern), failsWith("invalid_scanner_output"));

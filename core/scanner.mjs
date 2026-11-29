@@ -27,7 +27,7 @@ const compare = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
  * The first candidate found is used; a broken candidate is an error, not a fallthrough,
  * so the answer never silently comes from a different scanner than the one configured.
  */
-export async function locateScanner({ adapter, scannerPath, root, allowProjectScanner = false, env = process.env, signal, minimumVersion = adapter.minimumVersion }) {
+export async function locateScanner({ adapter, scannerPath, root, allowProjectScanner = false, env = process.env, signal, minimumVersion = adapter.minimumVersion, versionReason }) {
   let candidate = null, source = null;
   if (scannerPath !== undefined) {
     if (typeof scannerPath !== "string" || !path.isAbsolute(scannerPath)) {
@@ -67,7 +67,7 @@ export async function locateScanner({ adapter, scannerPath, root, allowProjectSc
   }
   if (compare(version, minimumVersion) < 0) {
     throw new ToolError("scanner_too_old",
-      `${adapter.name} ${version.join(".")} is older than the required version ${minimumVersion.join(".")}.`,
+      `${adapter.name} ${version.join(".")} is older than the required version ${minimumVersion.join(".")}${versionReason ? ` for ${versionReason}` : ""}.`,
       `Install ${adapter.name} ${minimumVersion.join(".")} or newer.`);
   }
   return { path: candidate, source, version: version.join(".") };

@@ -14,6 +14,8 @@ const MAX_CONFIG_BYTES = 1024 * 1024;
 const invalid = reason => invalidReport("ts-crap", reason);
 const mutationOutcomes = ["killed", "survived", "no_coverage", "timeout", "invalid", "infrastructure_error", "resource_exhausted", "skipped"];
 
+// ts-crap validates the input Oximut report. Validate the scanner's parallel
+// per-function result here, including its own outcome counts.
 function parseMutation(report, functions) {
   const mutation = report.mutation;
   if (mutation === null || typeof mutation !== "object" ||

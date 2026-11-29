@@ -358,6 +358,7 @@ export async function analyzeChanges(options = {}) {
         adapter, scannerPath: options.scannerPaths?.[adapter.id], root,
         allowProjectScanner: options.allowProjectScanner, env, signal,
         minimumVersion: group === mutationGroup ? adapter.mutationMinimumVersion : undefined,
+        versionReason: group === mutationGroup ? "Oximut mutation evidence" : undefined,
       });
     } catch (error) {
       const others = groups.filter(other => other !== group).map(other => other.adapter.id);
