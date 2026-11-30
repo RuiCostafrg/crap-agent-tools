@@ -19,8 +19,8 @@ jobs:
             dotnetSha: 3fcc96ee728f497b4c4145c791a2a4ed8a0d7a7a8e99e642f4b572bc60f13dfe
           - node: 24
             scanners: current
-            tsVersion: '3.0.0'
-            tsSha: 4aef68d609497d7b56ef0b1be33fdb5c4381672222e20f42aa107d2058a7a019
+            tsVersion: '3.0.1'
+            tsSha: 374fef45e239a214708ae9fa76698f838de85f67cad7f4fcafaf15b89dfde3db
             dotnetVersion: '1.0.0'
             dotnetSha: 7da50d07400a6baadcf74c14439d8f43df88e1323a941dde235386b97ba89f2e
             piVersion: '1.7.0'

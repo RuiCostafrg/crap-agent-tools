@@ -153,10 +153,8 @@ TypeScript mutation gate. The result includes per-function outcome counts
 and marks incomplete or filtered mutation evidence. Mutation gate failures
 rank with CRAP threshold failures. The CRAP score itself uses line coverage.
 
-Mutation evidence needs ts-crap 2.6.0 or newer. If an Oximut 1.0.0 run
-contains timeouts, use a ts-crap build that supports the stable Oximut
-`detected` count. The v3.0.0 release rejects those reports with
-`mutation_report_invalid`.
+Mutation evidence needs ts-crap 2.6.0 or newer. Oximut 1.0.0 reports that
+contain timed-out mutants need ts-crap 3.0.1 or newer.
 
 Operator settings, read from the environment only:
 
@@ -280,7 +278,8 @@ credentials. One test reaches the MCP server through Pi's built-in MCP client,
 registered for that session only, and scores a mixed TypeScript and C# change.
 Another compares mutation evidence from the direct extension and MCP. The CI
 matrix checks the minimum scanner versions and runs the full suite on Pi 1.7.0,
-ts-crap 3.0.0, and dotnet-crap 1.0.0.
+ts-crap 3.0.1, and dotnet-crap 1.0.0. The current matrix exercises a report
+containing a timed-out mutant through both Pi entry points.
 
 In a separate live-model check on Pi 1.6.1, GPT-6.2-Sol chose `changed_risk`
 as its first tool call after being asked which changed functions were riskiest

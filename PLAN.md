@@ -175,13 +175,12 @@ dotnet-crap 0.1.0 with a pinned checksum); full suite 36/36 with real ts-crap
 - `mutationReport` supports existing Oximut JSON through the TypeScript
   scanner. Mutation gate failures and per-function outcomes appear alongside
   file coverage and CRAP scores in both Pi and MCP.
-- The current stack passed all 40 tests locally with Pi 1.7.0, ts-crap 3.0.0,
+- The current stack passed all 40 tests locally with Pi 1.7.0, ts-crap 3.0.1,
   and dotnet-crap 1.0.0. The minimum scanner versions passed all 37 applicable
   tests. The CI workflow covers both pairs and runs Pi on the current pair.
-- An isolated ts-crap patch accepts stable Oximut reports that count timeouts
-  as detected. A timeout fixture returned matching results in Pi and MCP with
-  the patched scanner. The released scanner accepts compatible reports without
-  that timeout case.
+- ts-crap 3.0.1 accepts stable Oximut reports that count timeouts as detected.
+  The current CI matrix pins that version and includes a timeout fixture that
+  checks parity between Pi and MCP.
 
 ## Out of scope
 
