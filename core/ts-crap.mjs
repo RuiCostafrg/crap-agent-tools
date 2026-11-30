@@ -12,6 +12,44 @@ const DECLARATION = /\.d\.(?:ts|mts|cts)$/;
 const DEFAULT_EXCLUDED = ["node_modules", ".git", "target", "dist", "build", "coverage"];
 const MAX_CONFIG_BYTES = 1024 * 1024;
 const invalid = reason => invalidReport("ts-crap", reason);
+const mutationOutcomes = ["killed", "survived", "no_coverage", "timeout", "invalid", "infrastructure_error", "resource_exhausted", "skipped"];
+
+// ts-crap validates the input Oximut report. Validate the scanner's parallel
+// per-function result here, including its own outcome counts.
+function parseMutation(report, functions) {
+  const mutation = report.mutation;
+  if (mutation === null || typeof mutation !== "object" ||
+      mutation.tool !== "oximut" || mutation.report_schema_version !== 1 ||
+      typeof mutation.run_complete !== "boolean" || !["all", "subset", "unknown"].includes(mutation.mutators) ||
+      !Array.isArray(mutation.functions) || mutation.functions.length !== functions.length) {
+    throw invalid("mutation must be an Oximut v1 result with evidence parallel to functions");
+  }
+  mutation.functions.forEach((item, index) => {
+    const at = `mutation.functions[${index}]`;
+    const source = report.functions[index];
+    if (item === null || typeof item !== "object" || typeof source.identity !== "string" ||
+        !["path", "name", "line", "column", "identity"].every(key => item[key] === source[key])) {
+      throw invalid(`${at} does not match its scored function`);
+    }
+    const equivalent = item.equivalent === undefined ? 0 : item.equivalent;
+    const counts = [...mutationOutcomes.map(key => item[key]), equivalent];
+    if (!isCount(item.mutants) || !counts.every(isCount) ||
+        counts.reduce((total, count) => total + count, 0) !== item.mutants ||
+        !["none", "inconclusive", "scored"].includes(item.evidence) ||
+        (item.evidence === "none") !== (item.mutants === 0) ||
+        item.failed !== (item.survived > 0 || item.no_coverage > 0) || (item.failed && !source.failed)) {
+      throw invalid(`${at} has inconsistent mutation evidence`);
+    }
+    functions[index].mutation = {
+      evidence: item.evidence,
+      killed: item.killed, survived: item.survived, noCoverage: item.no_coverage,
+      timedOut: item.timeout, equivalent,
+      otherInconclusive: item.invalid + item.infrastructure_error + item.resource_exhausted + item.skipped,
+      failsGate: item.failed,
+    };
+  });
+  return { tool: "oximut", runComplete: mutation.run_complete, mutatorScope: mutation.mutators };
+}
 
 export const tsCrap = {
   id: "typescript",
@@ -19,6 +57,7 @@ export const tsCrap = {
   command: "ts-crap",
   language: "TypeScript",
   minimumVersion: [2, 4, 0], // --on-syntax-error report
+  mutationMinimumVersion: [2, 6, 0],
   versionArguments: ["--version"],
 
   installHint: "Install it with `npm install --save-dev --save-exact typescript-crap` (then allow the project scanner) " +
@@ -60,9 +99,10 @@ export const tsCrap = {
     return !file.split("/").slice(0, -1).some(part => excludedDirectories.includes(part));
   },
 
-  scanArguments({ root, files, coverage, threshold }) {
+  scanArguments({ root, files, coverage, threshold, mutationReport }) {
     return ["--root", root, "--format", "json", "--on-syntax-error", "report",
       ...(coverage ? ["--coverage", coverage] : []),
+      ...(mutationReport ? ["--mutation-report", mutationReport] : []),
       ...(threshold === undefined ? [] : ["--threshold", String(threshold)]),
       "--", ...files];
   },
@@ -71,7 +111,7 @@ export const tsCrap = {
   hasReport: code => code === 0 || code === 1,
 
   /** Validate a JSON report (schema report-v1) and return only the fields this tool uses. */
-  parseReport(text) {
+  parseReport(text, { mutationRequested = false } = {}) {
     const report = parseObject("ts-crap", text);
     if (report.version !== 1) {
       throw new ToolError("unsupported_report_version",
@@ -112,7 +152,11 @@ export const tsCrap = {
       if (!isLine(item.line) || !isLine(item.column)) throw invalid(`${at} must have a positive line and column`);
       return { path: item.path, line: item.line, column: item.column };
     });
-    return { threshold: report.threshold, failed: report.failed, completenessFailed: report.completeness_failed, functions, syntaxErrors };
+    const mutation = mutationRequested ? parseMutation(report, functions) : undefined;
+    if (mutation && !report.failed && functions.some(item => item.mutation.failsGate)) {
+      throw invalid("a failing mutation gate requires a failing report");
+    }
+    return { threshold: report.threshold, failed: report.failed, completenessFailed: report.completeness_failed, functions, syntaxErrors, mutation };
   },
 
   /** Line hits from the native coverage-v1 file, or null. */

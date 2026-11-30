@@ -1,12 +1,8 @@
 // Scanner adapter for dotnet-crap (https://github.com/RuiCostafrg/dotnet-crap),
-// the C# counterpart of ts-crap. Same object shape as ts-crap.mjs. Behaviour
-// below was checked against dotnet-crap 0.1.0:
-//   - report: { threshold, files_scanned, coverage_complete, functions[], failed }
-//     with no version field and no per-function gate result (fails: crap > threshold);
-//   - per-function coverage is null when no coverage point lies inside it;
-//   - bin/, obj/, .git/ and *.g.cs, *.generated.cs, *.designer.cs are skipped silently;
-//   - invalid C# stops the whole scan: exit 2, "error: invalid C# syntax in PATH";
-//   - no project configuration file; the threshold defaults to 10.
+// the C# counterpart of ts-crap. Both 0.1.0 and 1.0.0 report null coverage
+// for functions without coverage points and gate by score > threshold.
+// Starting with 0.4.0, the report also lists executable lines without a point
+// when a function has some coverage evidence.
 import { invalidReport, isCount, isLine, isPath, isScore, parseObject, readNativeCoverage } from "./adapter-util.mjs";
 
 const SOURCE = /\.cs$/i;
@@ -74,10 +70,21 @@ export const dotnetCrap = {
       if (item.end_line < item.line) throw invalid(`${at}.end_line is before its line`);
       if (item.coverage !== null && (!isScore(item.coverage) || item.coverage > 1)) throw invalid(`${at}.coverage must be null or a number from 0 to 1`);
       if (!isScore(item.crap)) throw invalid(`${at}.crap must be a finite nonnegative number`);
+      const unevidencedLines = item.unevidenced_lines;
+      if (unevidencedLines !== undefined) {
+        if (!Array.isArray(unevidencedLines) || unevidencedLines.some((line, index) =>
+          !isLine(line) || line < item.line || line > item.end_line || (index > 0 && line <= unevidencedLines[index - 1]))) {
+          throw invalid(`${at}.unevidenced_lines must be sorted, unique line numbers within the function`);
+        }
+        if (unevidencedLines.length && (item.coverage === null || item.coverage === 1)) {
+          throw invalid(`${at}.unevidenced_lines requires measured coverage below 100%`);
+        }
+      }
       return {
         path: item.file, name: item.name, line: item.line, column: item.column, endLine: item.end_line,
         complexity: item.complexity, coverage: item.coverage ?? 0, coverageMeasured: item.coverage !== null,
         crap: item.crap, failed: item.crap > report.threshold,
+        ...(unevidencedLines?.length ? { unevidencedLines } : {}),
       };
     });
     if (report.failed !== functions.some(item => item.failed)) throw invalid("failed does not match the scores and threshold");

@@ -67,9 +67,11 @@ arguments, which are a closed set. Verified on Pi 1.5.2: `test/pi.test.mjs`
 runs a real `pi --mode json -e …` session (no discovered extensions, no
 context files, no session file, offline) with a scripted model built on Pi's
 own faux provider, and checks the ranked answer, an unknown argument, an
-invalid limit and a missing scanner. A run with the configured real model
-loaded the tool and its guidelines into the system prompt but stopped at the
-provider (subscription usage limit), so model-driven tool choice is unverified.
+invalid limit and a missing scanner. A follow-up on Pi 1.6.1 passed the full
+36-test suite with both real scanners, including the direct and MCP Pi tests.
+In a separate live session on a TypeScript fixture, GPT-6.2-Sol chose
+`changed_risk` as its first tool call from a plain-language risk question.
+It reported the worst-case score and explained the missing coverage evidence.
 *Correction:* the test must remove `NODE_TEST_CONTEXT` from Pi's environment,
 or Pi, being a Node program, reports to the test runner and the results vanish.
 
@@ -165,6 +167,20 @@ dotnet-crap 0.1.0 with a pinned checksum); full suite 36/36 with real ts-crap
 - There is no project configuration file; the threshold defaults to 10.
 - Scanners are located lazily: a missing dotnet-crap matters only when C#
   files changed. For a mixed diff, the error's hint suggests `language`.
+
+### M7 — Current stack and mutation evidence — done
+
+- dotnet-crap 0.4.0 and newer report executable lines with missing coverage
+  points separately from lines with zero hits. The wrapper exposes both.
+- `mutationReport` supports existing Oximut JSON through the TypeScript
+  scanner. Mutation gate failures and per-function outcomes appear alongside
+  file coverage and CRAP scores in both Pi and MCP.
+- The current stack passed all 40 tests locally with Pi 1.7.0, ts-crap 3.0.1,
+  and dotnet-crap 1.0.0. The minimum scanner versions passed all 37 applicable
+  tests. The CI workflow covers both pairs and runs Pi on the current pair.
+- ts-crap 3.0.1 accepts stable Oximut reports that count timeouts as detected.
+  The current CI matrix pins that version and includes a timeout fixture that
+  checks parity between Pi and MCP.
 
 ## Out of scope
 

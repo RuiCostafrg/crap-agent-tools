@@ -22,13 +22,13 @@ const MAX_LISTED_LINES = 8;
 const MAX_SYNTAX_ERRORS = 10;
 const SCOPES = ["changed", "files"];
 
-function validCoveragePath(value) {
+function validEvidencePath(value) {
   return typeof value === "string" && value && value.length <= 500 && !path.isAbsolute(value) &&
     !value.split(/[\\/]/).includes("..") && !/\p{Cc}/u.test(value);
 }
 
 function validate(options, adapters) {
-  const { root, base = "HEAD", limit = DEFAULT_LIMIT, threshold, coverage, scope = "changed", language = "auto", timeoutMs = DEFAULT_TIMEOUT_MS } = options;
+  const { root, base = "HEAD", limit = DEFAULT_LIMIT, threshold, coverage, mutationReport, scope = "changed", language = "auto", timeoutMs = DEFAULT_TIMEOUT_MS } = options;
   const fail = message => { throw new ToolError("invalid_argument", message); };
   if (typeof root !== "string" || !path.isAbsolute(root)) fail("root must be an absolute path.");
   if (typeof base !== "string" || !base || base.length > 200 || base.startsWith("-") || /[\p{Cc}\s]/u.test(base)) {
@@ -42,16 +42,20 @@ function validate(options, adapters) {
   if (coverage !== undefined) {
     const coverageHelp = `coverage must be a path relative to the project root, without '..', or an object mapping ${ids.join(" and ")} to such paths.`;
     if (typeof coverage === "string") {
-      if (!validCoveragePath(coverage)) fail(coverageHelp);
+      if (!validEvidencePath(coverage)) fail(coverageHelp);
     } else if (coverage === null || typeof coverage !== "object" || Array.isArray(coverage) || !Object.keys(coverage).length ||
-        Object.entries(coverage).some(([key, value]) => !ids.includes(key) || !validCoveragePath(value))) {
+        Object.entries(coverage).some(([key, value]) => !ids.includes(key) || !validEvidencePath(value))) {
       fail(coverageHelp);
     }
   }
   if (!SCOPES.includes(scope)) fail(`scope must be one of: ${SCOPES.join(", ")}.`);
   if (language !== "auto" && !ids.includes(language)) fail(`language must be one of: auto, ${ids.join(", ")}.`);
+  if (mutationReport !== undefined) {
+    if (!validEvidencePath(mutationReport)) fail("mutationReport must be a path relative to the project root, without '..'.");
+    if (language !== "auto" && language !== "typescript") fail("mutationReport requires TypeScript analysis.");
+  }
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600_000) fail("timeoutMs must be from 1000 to 600000.");
-  return { root, base, limit, threshold, coverage, scope, language, timeoutMs };
+  return { root, base, limit, threshold, coverage, mutationReport, scope, language, timeoutMs };
 }
 
 async function projectRoot(root) {
@@ -70,6 +74,22 @@ async function coverageFile(root, coverage) {
   } catch { /* reported below */ }
   throw new ToolError("coverage_not_found", `The coverage file ${JSON.stringify(cleanText(coverage, 200))} is not a regular file under the project root.`,
     "Pass the native coverage JSON written by the ts-crap coverage helpers, relative to the project root.");
+}
+
+async function mutationFile(root, report) {
+  const file = path.join(root, report);
+  let resolved;
+  let info;
+  try {
+    resolved = await realpath(file);
+    const relative = path.relative(root, resolved);
+    if (relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)) info = await lstat(file);
+  } catch { /* reported below */ }
+  if (!info?.isFile()) throw new ToolError("mutation_report_not_found",
+    `The mutation report ${JSON.stringify(cleanText(report, 200))} is not a regular file under the project root.`);
+  if (info.size > MAX_REPORT_BYTES) throw new ToolError("mutation_report_too_large",
+    `The mutation report exceeds ${MAX_REPORT_BYTES} bytes.`, "Use a report scoped to fewer source files.");
+  return resolved;
 }
 
 /** Mark each function that owns a changed line: the innermost function containing it. */
@@ -137,7 +157,7 @@ function describeEvidence(item, { coverageSupplied, coverageMap, changedLines, n
     statement = "The coverage data has no points inside this function, so it counts as 0% covered.";
   } else if (item.coverage === 0) {
     kind = "uncovered";
-    statement = "No test executes this function.";
+    statement = item.unevidencedLines?.length ? "Coverage recorded no hits for this function." : "No test executes this function.";
   } else if (item.coverage < 1) {
     kind = "partial";
     statement = `Tests execute ${percent(item.coverage)} of its lines.`;
@@ -155,13 +175,33 @@ function describeEvidence(item, { coverageSupplied, coverageMap, changedLines, n
     kind = "covered";
     statement = "Every line runs under test (line coverage; branches are not measured).";
   }
+  if (coverageSupplied && item.unevidencedLines?.length) {
+    const lines = item.unevidencedLines;
+    const changed = lines.filter(changedLines);
+    statement += ` No coverage point was recorded for executable lines ${listLines(lines)}; the scanner counts them as uncovered.`;
+    extra.unevidencedLines = lines.slice(0, MAX_LISTED_LINES);
+    if (changed.length) extra.unevidencedChangedLines = changed.slice(0, MAX_LISTED_LINES);
+  }
   if (item.complexity > threshold) {
     statement += ` Complexity ${item.complexity} alone exceeds the threshold ${threshold}: more tests cannot make it pass; split the function.`;
-  } else if (item.failed) {
+  } else if (item.failed && (!item.mutation?.failsGate || item.crap > threshold)) {
     const needed = coverageToPass(item.complexity, threshold);
     statement += ` It needs at least ${needed}% line coverage to pass the threshold ${threshold}.`;
   }
   return { kind, statement, ...extra };
+}
+
+function describeMutation(mutation) {
+  if (mutation.evidence === "none") return " Oximut supplied no mutants for this function.";
+  const outcomes = [
+    [mutation.survived, "survived"],
+    [mutation.noCoverage, "not reached"],
+    [mutation.timedOut, "timed out"],
+    [mutation.otherInconclusive, "otherwise inconclusive"],
+    [mutation.killed, "killed"],
+    [mutation.equivalent, "acknowledged equivalent"],
+  ].filter(([count]) => count > 0).map(([count, outcome]) => `${count} ${outcome}`);
+  return ` Oximut mutation gate: ${mutation.failsGate ? "FAIL" : "pass"} (${outcomes.join(", ")}).`;
 }
 
 const byPathLine = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || a.line - b.line || a.column - b.column ||
@@ -178,6 +218,10 @@ function scannerError(adapter, result) {
     return new ToolError("coverage_stale", "The coverage data is older than the source: a changed file no longer matches it.",
       "Collect coverage again after the last edit, then retry.");
   }
+  if (/oximut|mutation report|mutant (?:id|source)/i.test(message)) {
+    return new ToolError("mutation_report_invalid", `${adapter.name} rejected the mutation evidence: ${message}`,
+      "Use a compatible Oximut report generated for this checkout and scanner version.");
+  }
   if (/coverage/i.test(message)) {
     return new ToolError("coverage_invalid", `${adapter.name} rejected the coverage data: ${message}`);
   }
@@ -189,7 +233,7 @@ function scannerError(adapter, result) {
  * cannot parse (dotnet-crap) is run again without that file, at most
  * MAX_SYNTAX_ERRORS times; those files are reported as syntax errors.
  */
-async function scanFiles({ adapter, scanner, root, paths, coverage, threshold, env, signal, timeoutMs }) {
+async function scanFiles({ adapter, scanner, root, paths, coverage, mutationReport, threshold, env, signal, timeoutMs }) {
   let remaining = [...paths];
   const unparsable = [];
   for (;;) {
@@ -198,7 +242,7 @@ async function scanFiles({ adapter, scanner, root, paths, coverage, threshold, e
     }
     let result;
     try {
-      result = await run(scanner.path, adapter.scanArguments({ root, files: remaining, coverage, threshold }),
+      result = await run(scanner.path, adapter.scanArguments({ root, files: remaining, coverage, mutationReport, threshold }),
         { cwd: root, env, signal, timeoutMs, maxStdoutBytes: MAX_REPORT_BYTES });
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -218,7 +262,7 @@ async function scanFiles({ adapter, scanner, root, paths, coverage, threshold, e
       }
       throw scannerError(adapter, result);
     }
-    const report = adapter.parseReport(result.stdout.toString("utf8"));
+    const report = adapter.parseReport(result.stdout.toString("utf8"), { mutationRequested: mutationReport !== undefined });
     const selected = new Set(remaining);
     if (report.functions.some(item => !selected.has(item.path))) {
       throw new ToolError("invalid_scanner_output", `${adapter.name} reported a function in a file that was not selected.`);
@@ -237,6 +281,7 @@ async function scanFiles({ adapter, scanner, root, paths, coverage, threshold, e
  *
  * Options: root (absolute), base ("HEAD"), limit (10, max 50), threshold,
  * coverage (native coverage JSON relative to root, or { typescript, csharp }),
+ * mutationReport (existing Oximut JSON relative to root, TypeScript only),
  * scope ("changed" | "files"), language ("auto" | "typescript" | "csharp"),
  * scannerPaths ({ typescript, csharp }), allowProjectScanner (false), timeoutMs,
  * env, signal; for tests: adapters, maxBytes.
@@ -248,7 +293,7 @@ export async function analyzeChanges(options = {}) {
   const env = options.env ?? process.env;
   const signal = options.signal;
   const maxBytes = options.maxBytes ?? MAX_RESULT_BYTES;
-  const { base, limit, threshold, coverage, scope, language, timeoutMs } = validate(options, adapters);
+  const { base, limit, threshold, coverage, mutationReport, scope, language, timeoutMs } = validate(options, adapters);
   const root = await projectRoot(options.root);
   checkAbort(signal);
 
@@ -302,6 +347,8 @@ export async function analyzeChanges(options = {}) {
   for (const [id, file] of [...coverageByLanguage].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     coveragePaths.set(id, await coverageFile(root, file));
   }
+  const mutationPath = mutationReport === undefined ? undefined : await mutationFile(root, mutationReport);
+  const mutationGroup = mutationPath ? groups.find(group => group.adapter.mutationMinimumVersion) : undefined;
   checkAbort(signal);
 
   for (const group of groups) {
@@ -310,6 +357,8 @@ export async function analyzeChanges(options = {}) {
       group.scanner = await locateScanner({
         adapter, scannerPath: options.scannerPaths?.[adapter.id], root,
         allowProjectScanner: options.allowProjectScanner, env, signal,
+        minimumVersion: group === mutationGroup ? adapter.mutationMinimumVersion : undefined,
+        versionReason: group === mutationGroup ? "Oximut mutation evidence" : undefined,
       });
     } catch (error) {
       const others = groups.filter(other => other !== group).map(other => other.adapter.id);
@@ -322,7 +371,8 @@ export async function analyzeChanges(options = {}) {
     group.coveragePath = coveragePaths.get(adapter.id);
     group.report = await scanFiles({
       adapter, scanner: group.scanner, root, paths: group.files.map(file => file.path),
-      coverage: group.coveragePath, threshold, env, signal, timeoutMs,
+      coverage: group.coveragePath, mutationReport: group === mutationGroup ? mutationPath : undefined,
+      threshold, env, signal, timeoutMs,
     });
     group.coverageMap = group.coveragePath ? await adapter.readCoverage(group.coveragePath) : null;
   }
@@ -355,9 +405,12 @@ export async function analyzeChanges(options = {}) {
       crap: round(item.crap, 2),
       failsGate: item.failed,
       evidence: evidence.kind,
-      missing: evidence.statement,
+      missing: evidence.statement + (item.mutation ? describeMutation(item.mutation) : ""),
+      ...(item.mutation ? { mutation: item.mutation } : {}),
       ...(evidence.uncoveredChangedLines ? { uncoveredChangedLines: evidence.uncoveredChangedLines } : {}),
       ...(evidence.uncoveredLines ? { uncoveredLines: evidence.uncoveredLines } : {}),
+      ...(evidence.unevidencedLines ? { unevidencedLines: evidence.unevidencedLines } : {}),
+      ...(evidence.unevidencedChangedLines ? { unevidencedChangedLines: evidence.unevidencedChangedLines } : {}),
     };
   });
 
@@ -365,7 +418,12 @@ export async function analyzeChanges(options = {}) {
   const notes = [];
   if (!files.length) notes.push(`No changed ${inScope.map(adapter => adapter.language).join(" or ")} files since the base; nothing to score.`);
   else if (!changedFunctions.length) notes.push("The changed files contain no changed functions (only top-level code, types, comments or deletions changed).");
+  if (mutationPath && !mutationGroup) notes.push("Oximut evidence was unused because no changed TypeScript files were selected.");
   for (const group of groups) {
+    const mutation = group.report.mutation;
+    if (mutation && (!mutation.runComplete || mutation.mutatorScope !== "all")) {
+      notes.push("Oximut evidence is partial. Surviving or unreached mutants can fail the gate, and a passing gate does not establish test adequacy.");
+    }
     if (group.coveragePath === undefined) {
       notes.push(`Coverage was not supplied for ${group.adapter.language}: every ${group.adapter.language} score assumes 0% coverage. Pass coverage to see which lines tests miss.`);
     }
@@ -391,6 +449,7 @@ export async function analyzeChanges(options = {}) {
       coverageSupplied: group.coveragePath !== undefined,
       gateFailed: group.report.failed,
       completenessFailed: group.report.completenessFailed,
+      ...(group.report.mutation ? { mutation: group.report.mutation } : {}),
     })),
     totals: {
       changedFiles: files.length,
@@ -406,12 +465,17 @@ export async function analyzeChanges(options = {}) {
       .map(item => ({ path: cleanText(item.path, 200), ...(item.line ? { line: item.line, column: item.column } : {}) })),
     notes,
   };
-  // The byte bound: drop the lowest-ranked rows until the whole answer fits.
+  const noteOmitted = () => {
+    answer.notes[notesCount] = `${answer.omitted} lower-ranked function(s) omitted; raise limit or narrow the diff to see them.`;
+  };
+  // Count the omission note itself toward the byte bound.
+  const notesCount = answer.notes.length;
+  if (answer.omitted) noteOmitted();
   while (answer.functions.length && bytes(answer) > maxBytes) {
     answer.functions.pop();
     answer.omitted++;
+    noteOmitted();
   }
-  if (answer.omitted) answer.notes.push(`${answer.omitted} lower-ranked function(s) omitted; raise limit or narrow the diff to see them.`);
   return answer;
 }
 

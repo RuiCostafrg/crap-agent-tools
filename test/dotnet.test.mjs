@@ -93,6 +93,23 @@ test("dotnet-crap report: gate from the threshold, null coverage, schema checks"
   await assert.rejects(analyze({}, { FAKE_DOTNET_EXIT: "2", FAKE_DOTNET_STDERR: "error: stale coverage for src/Calc.cs" }), failsWith("coverage_stale"));
 }));
 
+test("dotnet-crap 1.0 reports absent executable coverage separately from zero hits", () => withFakes({ "src/Calc.cs": CALC }, async ({ r, analyze, setCs }) => {
+  await r.write("src/Calc.cs", CALC_CHANGED);
+  await r.write("cov.json", JSON.stringify({ version: 1, files: { "src/Calc.cs": { sha256: sha256(CALC_CHANGED), lines: { 7: 1, 8: 1, 9: 0, 10: 1 } } } }));
+  const row = { file: "src/Calc.cs", name: "Price", line: 5, end_line: 12, complexity: 4, coverage: 0.6, crap: 5.024 };
+  const scan = () => analyze({ coverage: "cov.json" }, { FAKE_DOTNET_VERSION: "dotnet-crap 1.0.0" });
+  await setCs(dotnetReport([{ ...row, unevidenced_lines: [11] }], { version: 1, coverage_complete: false }));
+  const [price] = (await scan()).functions;
+  assert.equal(price.coverage, 0.6);
+  assert.deepEqual(price.uncoveredLines, [9]);
+  assert.deepEqual(price.unevidencedLines, [11]);
+
+  for (const unevidenced_lines of [null, "11", [4], [13], [11.5], [11, 11], [11, 10]]) {
+    await setCs(dotnetReport([{ ...row, unevidenced_lines }], { version: 1, coverage_complete: false }));
+    await assert.rejects(scan(), failsWith("invalid_scanner_output"), JSON.stringify(unevidenced_lines));
+  }
+}));
+
 test("dotnet-crap: a file that does not parse is reported and the rest is rescanned", () => withFakes({ "src/Calc.cs": CALC }, async ({ r, analyze, setCs, csCalls, clearCalls }) => {
   await r.write("src/Calc.cs", CALC_CHANGED);
   await r.write("src/Bad.cs", "class Bad { void M( { }\n");
@@ -184,10 +201,13 @@ test("real dotnet-crap: uncommitted edit, coverage evidence, stale coverage, unp
     await r.write("cov/cs.json", JSON.stringify({ version: 1, files: { "src/Calc.cs": { sha256: sha256(CALC_CHANGED), lines: { 7: 1, 8: 1, 9: 0, 10: 1 } } } }));
     const covered = await analyzeChanges({ ...options, coverage: "cov/cs.json", scope: "files" });
     const byName = Object.fromEntries(covered.functions.map(f => [f.name, f]));
-    assert.equal(byName.Price.coverage, 0.75);
+    const [major, minor] = bare.scanners[0].version.split(".").map(Number);
+    const countsAbsentPoints = major > 0 || minor >= 4;
+    assert.equal(byName.Price.coverage, countsAbsentPoints ? 0.6 : 0.75);
     assert.equal(byName.Price.evidence, "partial");
     assert.deepEqual(byName.Price.uncoveredLines, [9]);
     assert.deepEqual(byName.Price.uncoveredChangedLines, [9]);
+    assert.deepEqual(byName.Price.unevidencedLines, countsAbsentPoints ? [11] : undefined);
     assert.equal(byName.Price.failsGate, false);
     assert.equal(byName.Label.evidence, "no_function_coverage");
 

@@ -3,7 +3,8 @@
 // the MCP test adds a C# change when a real dotnet-crap is available too.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { realDotnetScanner, realScanner, repo } from "./helpers.mjs";
@@ -79,4 +80,59 @@ test("Pi session over MCP: Pi's own MCP client reaches the server and gets the s
   if (realDotnetScanner) {
     assert.deepEqual(direct.result.structuredContent.functions.map(f => [f.language, f.name, f.crap]), [["typescript", "price", 30], ["csharp", "Price", 6]]);
   }
+});
+
+test("Pi and MCP return the same TypeScript mutation evidence", { skip }, async (t) => {
+  const version = execFileSync(realScanner, ["--version"], { encoding: "utf8" });
+  const [major, minor, patch] = version.match(/^ts-crap (\d+)\.(\d+)\.(\d+)/)?.slice(1).map(Number) ?? [];
+  if (major === 2 && minor < 6) {
+    t.skip("mutation evidence needs ts-crap 2.6.0 or newer");
+    return;
+  }
+  const relative = "src/flag.ts";
+  const supportsTimeouts = major > 3 || (major === 3 && (minor > 0 || patch >= 1));
+  const source = "export function enabled() { const fallback = false; return true; }\n";
+  const r = await repo({ [relative]: source.replace("true", "false") });
+  t.after(() => r.cleanup());
+  await r.write(relative, source);
+  const file = path.join(r.root, relative);
+  const position = offset => ({ offset, line: 1, column: offset + 1 });
+  const tests = { passed: 1, failed: 0, skipped: 0 };
+  const mutant = (id, original, replacement, outcome) => {
+    const offset = source.indexOf(original);
+    return {
+      id: id.repeat(64), file, operator: "boolean-literal", original, replacement, outcome, tests, errors: [],
+      location: { start: position(offset), end: position(offset + original.length) },
+    };
+  };
+  const mutants = [mutant("a", "true", "false", "survived")];
+  if (supportsTimeouts) mutants.push(mutant("b", "false", "true", "timeout"));
+  const timeout = Number(supportsTimeouts);
+  await r.write("oximut.json", JSON.stringify({
+    schemaVersion: 1,
+    runId: "pi-mutation-fixture", cache: {}, resources: {}, diagnostics: [],
+    baseline: { protocol: 1, outcome: "passed", tests, errors: [] },
+    sources: [{ file, sha256: createHash("sha256").update(source).digest("hex"), mutants: mutants.length }],
+    mutators: { selection: "all", families: ["boolean-literal"] },
+    mutants,
+    summary: {
+      total: mutants.length, killed: 0, survived: 1, noCoverage: 0, invalid: 0, timeout,
+      infrastructureError: 0, resourceExhausted: 0, skipped: 0, detected: timeout,
+      scoreDenominator: mutants.length, score: supportsTimeouts ? 50 : 0, complete: true,
+    },
+  }));
+  const { NODE_TEST_CONTEXT, ...base } = process.env;
+  const env = { ...base, PI_OFFLINE: "1", CRAP_AGENT_TS_CRAP: realScanner };
+  const args = { mutationReport: "oximut.json" };
+  const direct = await runPi(r.root, args, env);
+  const viaMcp = await runPi(r.root, args, env, { script: mcpRunner, tool: "mcp__crap__changed_risk" });
+  assert.equal(direct.isError, false, direct.result.content[0].text);
+  assert.equal(viaMcp.isError, false, viaMcp.result.content[0].text);
+  assert.deepEqual(viaMcp.result.structuredContent.structuredContent, direct.result.structuredContent);
+  const [item] = direct.result.structuredContent.functions;
+  assert.equal(item.crap, 2);
+  assert.equal(item.failsGate, true);
+  assert.equal(item.mutation.survived, 1);
+  assert.equal(item.mutation.timedOut, timeout);
+  assert.match(item.missing, /Oximut mutation gate: FAIL \(1 survived/);
 });

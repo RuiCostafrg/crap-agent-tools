@@ -52,7 +52,11 @@ Status: early. It is not published to npm; use it from a clone. MIT licensed.
   | `partial` | Lists the line-coverage percentage and the lines never executed, and says which of them changed in this diff. |
   | `covered` | Every line runs under test. Branches are not measured. |
 
-  For a failing function, the answer also gives the coverage it needs to pass.
+  With dotnet-crap 0.4.0 or newer, `unevidencedLines` identifies executable
+  lines that had no coverage point and counted as uncovered. Explicit zero
+  hits appear separately in `uncoveredLines` for partially covered functions.
+
+  For a function failing the CRAP threshold, the answer also gives the coverage it needs to pass.
   If its complexity alone exceeds the threshold, the answer says more tests
   cannot help and the function has to be split.
 
@@ -78,8 +82,7 @@ its gate results. It also has `totals`, the ranked `functions[]` (each with
 
 ## What it does not do
 
-- It does not edit code, write tests, run tests or collect coverage. It only
-  reads a coverage file the project has already produced.
+- Analysis reads existing coverage and Oximut reports produced by the project.
 - It does not write files. Its only child processes are `git`, `ts-crap` and
   `dotnet-crap`, and none of them writes into the repository.
 - It makes no network calls of its own and sends nothing anywhere. The
@@ -131,6 +134,7 @@ All arguments are optional, and unknown arguments are rejected.
 | `limit` | `10` | Maximum number of functions to return (1 to 50). |
 | `threshold` | ts-crap: project config, else 10. dotnet-crap: 10 | CRAP threshold, applied to every scanner. |
 | `coverage` | none | Native coverage JSON relative to the project root. A path when one language changed; `{"typescript": "...", "csharp": "..."}` when both did. |
+| `mutationReport` | none | An existing Oximut JSON report relative to the project root. Rejected with `language: "csharp"` and unused when no TypeScript files are selected. |
 | `language` | `auto` | `auto`: every language with changed files. `typescript` or `csharp`: only that one. |
 | `scope` | `changed` | `changed`: only the functions that own a changed line. `files`: every function in the changed files. |
 
@@ -140,6 +144,18 @@ For C#, use `dotnet-crap collect --root "$PWD" --output "$PWD/coverage/cs.json" 
 (see dotnet-crap's [Coverlet guide](https://github.com/RuiCostafrg/dotnet-crap/blob/main/docs/COVERLET.md)).
 Both bind coverage to the exact source bytes, so editing a file after collecting
 coverage gives `coverage_stale`.
+
+Oximut runs your tests against small code changes to see which faults the
+tests detect. Generate its JSON report in the same checkout using the
+[Oximut report guide](https://github.com/RuiCostafrg/oximut/blob/v1.0.0/docs/report-schema.md#reproducible-report-commands).
+Use `{"mutationReport":"coverage/oximut.json"}` to include the separate
+TypeScript mutation gate. The result includes per-function outcome counts
+and marks incomplete or filtered mutation evidence. Mutation gate failures
+rank with CRAP threshold failures. The CRAP score itself uses line coverage.
+
+Mutation evidence needs ts-crap 2.6.0 or newer. Oximut 1.0.0 reports that
+contain timed-out mutants need ts-crap 3.0.1 or newer.
+Older scanners that reject those reports surface `mutation_report_invalid`.
 
 Operator settings, read from the environment only:
 
@@ -159,7 +175,7 @@ not crashes.
 
 ## Pi extension
 
-Checked against Pi 1.5.2.
+Checked against Pi 1.5.2, 1.6.1, and 1.7.0.
 
 Try it for one session. Nothing is installed:
 
@@ -233,7 +249,8 @@ keeps no state.
   Rows are never dropped by order of arrival.
 - At most 1000 changed source files. Beyond that the tool asks for a
   closer base.
-- A scanner report can be at most 32 MiB, and a coverage file at most 64 MiB.
+- Scanner output and each Oximut input report are limited to 32 MiB.
+  A coverage file can be at most 64 MiB.
   A scan times out after 120 s by default. The limit applies to each scanner
   run, including each dotnet-crap rescan.
 - The MCP server runs at most 4 calls at once and accepts messages up to
@@ -260,6 +277,15 @@ files and no session file, plus a test-only extension that drives the session
 with Pi's own faux provider. They make no network calls and need no
 credentials. One test reaches the MCP server through Pi's built-in MCP client,
 registered for that session only, and scores a mixed TypeScript and C# change.
+Another compares mutation evidence from the direct extension and MCP. The CI
+matrix checks the minimum scanner versions and runs the full suite on Pi 1.7.0,
+ts-crap 3.0.1, and dotnet-crap 1.0.0. The current matrix exercises a report
+containing a timed-out mutant through both Pi entry points.
+
+In a separate live-model check on Pi 1.6.1, GPT-6.2-Sol chose `changed_risk`
+as its first tool call after being asked which changed functions were riskiest
+and what tests were missing. It used the TypeScript scan to report the
+worst-case score and explained that coverage evidence was unavailable.
 
 ## Extension points
 
@@ -277,23 +303,18 @@ report roles needs only another object of this shape:
 | `projectBinaries(root)` | Optional project-local executables, used only when allowed |
 | `isSource(file)` | Whether a changed file belongs to this language |
 | `excludedDirectories(root)`, `selects(file, excluded)` | Which of those files the scanner accepts, so a file it would refuse or skip is never named |
-| `scanArguments({ root, files, coverage, threshold })` | The exact argument vector. No shell is involved |
+| `scanArguments({ root, files, coverage, threshold, mutationReport })` | The exact argument vector, with optional mutation evidence for supported adapters. No shell is involved |
 | `hasReport(exitCode)` | Which exit codes still carry a report (a gate failure is not a tool failure) |
 | `parseReport(text)` | Validates the report and returns `{ threshold, failed, completenessFailed, functions[], syntaxErrors[] }`, each function with `path, line, endLine, column, name, complexity, coverage, coverageMeasured, crap, failed` |
 | `syntaxErrorPath(stderr)` | For scanners that stop on invalid source: the file to rescan without, or `null` |
 | `readCoverage(file)` | Per-line hit counts for the "lines never executed" evidence, or `null` |
 
-### Mutation evidence (design only)
+### Mutation evidence
 
-Once ts-crap or dotnet-crap reports mutation results per function,
-`parseReport` would add an optional `mutation` field to each row, for
-example `{ killed, survived, timedOut }`. `describeEvidence` in
-`core/analyze.mjs` would then add kinds such as `surviving_mutants`. That
-kind means lines run under test but the assertions miss changes, and it would
-list the surviving mutants on changed lines, bounded like `uncoveredLines`.
-The new fields are additive, so the result schema stays `v2`, and ranking
-stays CRAP first. Until a released scanner reports mutation data, nothing
-reads it.
+The TypeScript adapter checks that each mutation row matches its scored function
+and adds an optional `mutation` object to the function and scanner results.
+This preserves the v2 result schema. ts-crap handles source binding, report
+validation, and mutant-to-function ownership.
 
 ## Layout
 

@@ -1,5 +1,3 @@
-# Runs every test except the Pi sessions, against pinned real scanners:
-# ts-crap from npm and dotnet-crap from its GitHub release (checksum pinned here).
 name: test
 on:
   push:
@@ -8,31 +6,58 @@ permissions:
   contents: read
 jobs:
   test:
+    name: Test (Node ${{ matrix.node }}, ${{ matrix.scanners }} scanners)
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node: [22, 24]
+        include:
+          - node: 22
+            scanners: minimum
+            tsVersion: '2.4.0'
+            tsSha: b400b554a06070f99cc6260f8df07d54f6637cdee0bdfff7759c390c66772ae6
+            dotnetVersion: '0.1.0'
+            dotnetSha: 3fcc96ee728f497b4c4145c791a2a4ed8a0d7a7a8e99e642f4b572bc60f13dfe
+          - node: 24
+            scanners: current
+            tsVersion: '3.0.1'
+            tsSha: 374fef45e239a214708ae9fa76698f838de85f67cad7f4fcafaf15b89dfde3db
+            dotnetVersion: '1.0.0'
+            dotnetSha: 7da50d07400a6baadcf74c14439d8f43df88e1323a941dde235386b97ba89f2e
+            piVersion: '1.7.0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Fetch ts-crap 2.4.0 (outside the project)
-        run: |
-          mkdir -p "$RUNNER_TEMP/ts-crap"
-          npm install --prefix "$RUNNER_TEMP/ts-crap" --no-save --ignore-scripts typescript-crap@2.4.0
-          echo "TS_CRAP_TEST_BIN=$RUNNER_TEMP/ts-crap/node_modules/typescript-crap-linux-x64/bin/ts-crap" >> "$GITHUB_ENV"
-      - run: '"$TS_CRAP_TEST_BIN" --version'
-      - name: Fetch dotnet-crap 0.1.0 (outside the project)
+      - name: Fetch pinned scanner binaries
         env:
-          ASSET: dotnet-crap-x86_64-unknown-linux-musl
-          SHA256: 3fcc96ee728f497b4c4145c791a2a4ed8a0d7a7a8e99e642f4b572bc60f13dfe
+          TS_VERSION: ${{ matrix.tsVersion }}
+          TS_SHA: ${{ matrix.tsSha }}
+          DOTNET_VERSION: ${{ matrix.dotnetVersion }}
+          DOTNET_SHA: ${{ matrix.dotnetSha }}
         run: |
-          dir="$RUNNER_TEMP/dotnet-crap"
+          fetch() {
+            local repo=$1 bin=$2 version=$3 checksum=$4 env_name=$5
+            local asset="$bin-x86_64-unknown-linux-musl"
+            local dir="$RUNNER_TEMP/$bin"
+            mkdir -p "$dir"
+            curl -fsSL -o "$dir/$asset.tar.xz" "https://github.com/RuiCostafrg/$repo/releases/download/v$version/$asset.tar.xz"
+            printf '%s  %s\n' "$checksum" "$dir/$asset.tar.xz" | sha256sum -c -
+            tar -xJf "$dir/$asset.tar.xz" -C "$dir"
+            "$dir/$asset/$bin" --version
+            printf '%s=%s\n' "$env_name" "$dir/$asset/$bin" >> "$GITHUB_ENV"
+          }
+          fetch typescript-crap ts-crap "$TS_VERSION" "$TS_SHA" TS_CRAP_TEST_BIN
+          fetch dotnet-crap dotnet-crap "$DOTNET_VERSION" "$DOTNET_SHA" DOTNET_CRAP_TEST_BIN
+      - name: Fetch Pi for offline session tests
+        if: matrix.scanners == 'current'
+        env:
+          PI_VERSION: ${{ matrix.piVersion }}
+        run: |
+          dir="$RUNNER_TEMP/pi"
           mkdir -p "$dir"
-          curl -fsSL -o "$dir/$ASSET.tar.xz" "https://github.com/RuiCostafrg/dotnet-crap/releases/download/v0.1.0/$ASSET.tar.xz"
-          echo "$SHA256  $dir/$ASSET.tar.xz" | sha256sum -c -
-          tar -xJf "$dir/$ASSET.tar.xz" -C "$dir"
-          echo "DOTNET_CRAP_TEST_BIN=$dir/$ASSET/dotnet-crap" >> "$GITHUB_ENV"
-      - run: '"$DOTNET_CRAP_TEST_BIN" --version'
+          npm install --prefix "$dir" --no-save --ignore-scripts "@earendil-works/pi-coding-agent@$PI_VERSION"
+          "$dir/node_modules/.bin/pi" --version
+          echo "PI=$dir/node_modules/.bin/pi" >> "$GITHUB_ENV"
+          echo "PI_CODING_AGENT_DIR=$dir/agent" >> "$GITHUB_ENV"
       - run: npm test
