@@ -155,6 +155,7 @@ rank with CRAP threshold failures. The CRAP score itself uses line coverage.
 
 Mutation evidence needs ts-crap 2.6.0 or newer. Oximut 1.0.0 reports that
 contain timed-out mutants need ts-crap 3.0.1 or newer.
+Older scanners that reject those reports surface `mutation_report_invalid`.
 
 Operator settings, read from the environment only:
 
