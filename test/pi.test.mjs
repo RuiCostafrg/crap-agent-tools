@@ -123,7 +123,8 @@ test("Pi and MCP return the same TypeScript mutation evidence", { skip }, async 
   }));
   const { NODE_TEST_CONTEXT, ...base } = process.env;
   const env = { ...base, PI_OFFLINE: "1", CRAP_AGENT_TS_CRAP: realScanner };
-  const args = { mutationReport: "oximut.json" };
+  await r.write("crap-agent-tools.json", JSON.stringify({ mutationReport: "oximut.json" }));
+  const args = {};
   const direct = await runPi(r.root, args, env);
   const viaMcp = await runPi(r.root, args, env, { script: mcpRunner, tool: "mcp__crap__changed_risk" });
   assert.equal(direct.isError, false, direct.result.content[0].text);
@@ -134,5 +135,6 @@ test("Pi and MCP return the same TypeScript mutation evidence", { skip }, async 
   assert.equal(item.failsGate, true);
   assert.equal(item.mutation.survived, 1);
   assert.equal(item.mutation.timedOut, timeout);
+  assert.ok(direct.result.structuredContent.notes.includes('Oximut report used "oximut.json".'));
   assert.match(item.missing, /Oximut mutation gate: FAIL \(1 survived/);
 });

@@ -37,6 +37,7 @@ export const INPUT_SCHEMA = {
       ],
     },
     mutationReport: { type: "string", maxLength: 500, description: "Existing Oximut JSON report from this checkout, relative to the project root. Optional, for TypeScript changes." },
+    useProjectEvidence: { type: "boolean", description: "Read evidence defaults from crap-agent-tools.json. Defaults to true. Set false to use only explicitly supplied evidence." },
     language: { type: "string", enum: ["auto", ...ADAPTERS.map(adapter => adapter.id)], description: "auto (default): every language with changed files. Or only typescript, or only csharp." },
     scope: { type: "string", enum: ["changed", "files"], description: "changed (default): only functions that own a changed line. files: every function in the changed files." },
   },
@@ -146,8 +147,8 @@ function checkArguments(args) {
 export async function callTool(args, { root, env = process.env, signal, analyze = analyzeChanges } = {}) {
   let structured;
   try {
-    const { base, limit, threshold, coverage, mutationReport, scope, language } = checkArguments(args);
-    structured = await analyze({ root, base, limit, threshold, coverage, mutationReport, scope, language, env, signal, ...operatorConfig(env) });
+    const { base, limit, threshold, coverage, mutationReport, useProjectEvidence, scope, language } = checkArguments(args);
+    structured = await analyze({ root, base, limit, threshold, coverage, mutationReport, useProjectEvidence, scope, language, env, signal, ...operatorConfig(env) });
   } catch (error) {
     structured = toErrorResult(error);
   }

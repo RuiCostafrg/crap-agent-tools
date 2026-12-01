@@ -32,13 +32,13 @@ test("accepted arguments, root and configuration reach the core", async () => {
     totals: { changedFiles: 1, functionsInChangedFiles: 0, changedFunctions: 0, failingChangedFunctions: 0, failingOtherFunctions: 0 },
     functions: [], omitted: 0, syntaxErrors: [], notes: [] };
   const analyze = async options => { seen = options; return answer; };
-  const result = await callTool({ base: "main", limit: 3, threshold: 8, coverage: { typescript: "c.json" }, mutationReport: "mutants.json", scope: "files", language: "typescript" },
+  const result = await callTool({ base: "main", limit: 3, threshold: 8, coverage: { typescript: "c.json" }, mutationReport: "mutants.json", useProjectEvidence: false, scope: "files", language: "typescript" },
     { root: "/repo", env: { CRAP_AGENT_TS_CRAP: "/opt/ts-crap" }, analyze });
   assert.equal(result.isError, false);
   assert.equal(result.structured, answer);
   assert.match(result.text, /^ts-crap 2\.4\.0 \(TypeScript, threshold 8, coverage not supplied\); base main/);
   assert.deepEqual({ ...seen, env: undefined, signal: undefined },
-    { root: "/repo", base: "main", limit: 3, threshold: 8, coverage: { typescript: "c.json" }, mutationReport: "mutants.json", scope: "files", language: "typescript",
+    { root: "/repo", base: "main", limit: 3, threshold: 8, coverage: { typescript: "c.json" }, mutationReport: "mutants.json", useProjectEvidence: false, scope: "files", language: "typescript",
       scannerPaths: { typescript: "/opt/ts-crap" }, env: undefined, signal: undefined });
   assert.deepEqual((await callTool(undefined, { root: "/repo", env: {}, analyze })).structured, answer);
 });
@@ -52,6 +52,6 @@ test("thrown errors become error results, never exceptions", async () => {
 
 test("schemas are closed on input and name every argument", () => {
   assert.equal(INPUT_SCHEMA.additionalProperties, false);
-  assert.deepEqual(Object.keys(INPUT_SCHEMA.properties), ["base", "limit", "threshold", "coverage", "mutationReport", "language", "scope"]);
+  assert.deepEqual(Object.keys(INPUT_SCHEMA.properties), ["base", "limit", "threshold", "coverage", "mutationReport", "useProjectEvidence", "language", "scope"]);
   assert.equal(OUTPUT_SCHEMA.properties.schema.const, RESULT_SCHEMA);
 });
