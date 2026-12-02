@@ -7,6 +7,7 @@ import { ToolError, checkAbort, cleanText, run } from "./exec.mjs";
 import { changedFiles } from "./git.mjs";
 import { locateScanner } from "./scanner.mjs";
 import { tsCrap } from "./ts-crap.mjs";
+import { readBounded } from "./adapter-util.mjs";
 import { dotnetCrap } from "./dotnet-crap.mjs";
 
 export const RESULT_SCHEMA = "crap-agent-tools/changed-risk/v2";
@@ -16,6 +17,8 @@ export const DEFAULT_LIMIT = 10;
 export const MAX_LIMIT = 50;
 export const MAX_RESULT_BYTES = 24 * 1024;
 const MAX_FILES = 1000;
+const EVIDENCE_CONFIG = "crap-agent-tools.json";
+const MAX_CONFIG_BYTES = 16 * 1024;
 const MAX_REPORT_BYTES = 32 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_LISTED_LINES = 8;
@@ -27,8 +30,43 @@ function validEvidencePath(value) {
     !value.split(/[\\/]/).includes("..") && !/\p{Cc}/u.test(value);
 }
 
+function validCoverageMap(value, ids) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length > 0 &&
+    Object.entries(value).every(([key, file]) => ids.includes(key) && validEvidencePath(file));
+}
+
+async function projectEvidence(root, adapters) {
+  const file = path.join(root, EVIDENCE_CONFIG);
+  let info;
+  try {
+    info = await lstat(file);
+  } catch (error) {
+    if (error.code === "ENOENT") return {};
+  }
+  const invalid = details => new ToolError("invalid_evidence_config", `${EVIDENCE_CONFIG}: ${details}.`,
+    "Fix the project configuration or pass useProjectEvidence: false.");
+  if (!info?.isFile()) throw invalid("expected a regular file");
+  const content = await readBounded(file, MAX_CONFIG_BYTES);
+  if (content === null) throw invalid(`expected a readable file of at most ${MAX_CONFIG_BYTES} bytes`);
+  let config;
+  try { config = JSON.parse(content); }
+  catch { throw invalid("expected valid JSON"); }
+  if (!config || typeof config !== "object" || Array.isArray(config) ||
+      Object.keys(config).some(key => key !== "coverage" && key !== "mutationReport")) {
+    throw invalid("expected an object with optional coverage and mutationReport fields");
+  }
+  if (config.coverage !== undefined && !validCoverageMap(config.coverage, adapters.map(adapter => adapter.id))) {
+    throw invalid("coverage must map supported languages to project-relative paths");
+  }
+  if (config.mutationReport !== undefined && !validEvidencePath(config.mutationReport)) {
+    throw invalid("mutationReport must be a project-relative path");
+  }
+  return config;
+}
+
 function validate(options, adapters) {
-  const { root, base = "HEAD", limit = DEFAULT_LIMIT, threshold, coverage, mutationReport, scope = "changed", language = "auto", timeoutMs = DEFAULT_TIMEOUT_MS } = options;
+  const { root, base = "HEAD", limit = DEFAULT_LIMIT, threshold, coverage, mutationReport, useProjectEvidence = true, scope = "changed", language = "auto", timeoutMs = DEFAULT_TIMEOUT_MS } = options;
   const fail = message => { throw new ToolError("invalid_argument", message); };
   if (typeof root !== "string" || !path.isAbsolute(root)) fail("root must be an absolute path.");
   if (typeof base !== "string" || !base || base.length > 200 || base.startsWith("-") || /[\p{Cc}\s]/u.test(base)) {
@@ -43,11 +81,11 @@ function validate(options, adapters) {
     const coverageHelp = `coverage must be a path relative to the project root, without '..', or an object mapping ${ids.join(" and ")} to such paths.`;
     if (typeof coverage === "string") {
       if (!validEvidencePath(coverage)) fail(coverageHelp);
-    } else if (coverage === null || typeof coverage !== "object" || Array.isArray(coverage) || !Object.keys(coverage).length ||
-        Object.entries(coverage).some(([key, value]) => !ids.includes(key) || !validEvidencePath(value))) {
+    } else if (!validCoverageMap(coverage, ids)) {
       fail(coverageHelp);
     }
   }
+  if (typeof useProjectEvidence !== "boolean") fail("useProjectEvidence must be a boolean.");
   if (!SCOPES.includes(scope)) fail(`scope must be one of: ${SCOPES.join(", ")}.`);
   if (language !== "auto" && !ids.includes(language)) fail(`language must be one of: auto, ${ids.join(", ")}.`);
   if (mutationReport !== undefined) {
@@ -55,7 +93,7 @@ function validate(options, adapters) {
     if (language !== "auto" && language !== "typescript") fail("mutationReport requires TypeScript analysis.");
   }
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 600_000) fail("timeoutMs must be from 1000 to 600000.");
-  return { root, base, limit, threshold, coverage, mutationReport, scope, language, timeoutMs };
+  return { root, base, limit, threshold, coverage, mutationReport, useProjectEvidence, scope, language, timeoutMs };
 }
 
 async function projectRoot(root) {
@@ -66,28 +104,24 @@ async function projectRoot(root) {
   throw new ToolError("invalid_argument", "root must be an existing directory.");
 }
 
-async function coverageFile(root, coverage) {
-  const file = path.join(root, coverage);
-  try {
-    const info = await lstat(file);
-    if (info.isFile()) return file;
-  } catch { /* reported below */ }
-  throw new ToolError("coverage_not_found", `The coverage file ${JSON.stringify(cleanText(coverage, 200))} is not a regular file under the project root.`,
-    "Pass the native coverage JSON written by the ts-crap coverage helpers, relative to the project root.");
-}
-
-async function mutationFile(root, report) {
-  const file = path.join(root, report);
+async function evidenceFile(root, relativePath, kind, optional) {
+  const file = path.join(root, relativePath);
   let resolved;
   let info;
   try {
-    resolved = await realpath(file);
-    const relative = path.relative(root, resolved);
-    if (relative && !path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(`..${path.sep}`)) info = await lstat(file);
-  } catch { /* reported below */ }
-  if (!info?.isFile()) throw new ToolError("mutation_report_not_found",
-    `The mutation report ${JSON.stringify(cleanText(report, 200))} is not a regular file under the project root.`);
-  if (info.size > MAX_REPORT_BYTES) throw new ToolError("mutation_report_too_large",
+    info = await lstat(file);
+  } catch (error) {
+    if (optional && error.code === "ENOENT") return undefined;
+  }
+  if (info?.isFile()) {
+    try { resolved = await realpath(file); } catch { /* reported below */ }
+  }
+  const relative = resolved && path.relative(root, resolved);
+  if (!relative || path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) {
+    throw new ToolError(`${kind}_not_found`,
+      `The ${kind.replace("_", " ")} file ${JSON.stringify(cleanText(relativePath, 200))} is not a regular file under the project root.`);
+  }
+  if (kind === "mutation_report" && info.size > MAX_REPORT_BYTES) throw new ToolError("mutation_report_too_large",
     `The mutation report exceeds ${MAX_REPORT_BYTES} bytes.`, "Use a report scoped to fewer source files.");
   return resolved;
 }
@@ -282,6 +316,7 @@ async function scanFiles({ adapter, scanner, root, paths, coverage, mutationRepo
  * Options: root (absolute), base ("HEAD"), limit (10, max 50), threshold,
  * coverage (native coverage JSON relative to root, or { typescript, csharp }),
  * mutationReport (existing Oximut JSON relative to root, TypeScript only),
+ * useProjectEvidence (true; reads evidence defaults from the project root),
  * scope ("changed" | "files"), language ("auto" | "typescript" | "csharp"),
  * scannerPaths ({ typescript, csharp }), allowProjectScanner (false), timeoutMs,
  * env, signal; for tests: adapters, maxBytes.
@@ -293,7 +328,7 @@ export async function analyzeChanges(options = {}) {
   const env = options.env ?? process.env;
   const signal = options.signal;
   const maxBytes = options.maxBytes ?? MAX_RESULT_BYTES;
-  const { base, limit, threshold, coverage, mutationReport, scope, language, timeoutMs } = validate(options, adapters);
+  const { base, limit, threshold, coverage, mutationReport, useProjectEvidence, scope, language, timeoutMs } = validate(options, adapters);
   const root = await projectRoot(options.root);
   checkAbort(signal);
 
@@ -343,12 +378,27 @@ export async function analyzeChanges(options = {}) {
   } else if (coverage) {
     for (const [id, file] of Object.entries(coverage)) coverageByLanguage.set(id, file);
   }
+  const defaults = useProjectEvidence && groups.length ? await projectEvidence(root, adapters) : {};
+  const evidenceNotes = [];
   const coveragePaths = new Map();
-  for (const [id, file] of [...coverageByLanguage].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    coveragePaths.set(id, await coverageFile(root, file));
+  for (const { adapter } of groups) {
+    const defaultPath = defaults.coverage?.[adapter.id];
+    if (defaultPath !== undefined && !coverageByLanguage.has(adapter.id)) coverageByLanguage.set(adapter.id, defaultPath);
   }
-  const mutationPath = mutationReport === undefined ? undefined : await mutationFile(root, mutationReport);
-  const mutationGroup = mutationPath ? groups.find(group => group.adapter.mutationMinimumVersion) : undefined;
+  for (const [id, file] of [...coverageByLanguage].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const optional = coverage === undefined || (typeof coverage !== "string" && !Object.hasOwn(coverage, id));
+    const selected = groups.some(group => group.adapter.id === id);
+    const resolved = await evidenceFile(root, file, "coverage", optional);
+    coveragePaths.set(id, resolved);
+    if (selected) evidenceNotes.push(`${languageName(id)} coverage ${resolved ? "used" : "was unavailable at"} ${JSON.stringify(cleanText(file, 200))}.`);
+  }
+  const selectedMutationGroup = groups.find(group => group.adapter.mutationMinimumVersion);
+  const mutationInput = mutationReport ?? (selectedMutationGroup ? defaults.mutationReport : undefined);
+  const mutationPath = mutationInput === undefined ? undefined : await evidenceFile(root, mutationInput, "mutation_report", mutationReport === undefined);
+  const mutationGroup = mutationPath ? selectedMutationGroup : undefined;
+  if (mutationInput !== undefined && selectedMutationGroup) {
+    evidenceNotes.push(`Oximut report ${mutationPath ? "used" : "was unavailable at"} ${JSON.stringify(cleanText(mutationInput, 200))}.`);
+  }
   checkAbort(signal);
 
   for (const group of groups) {
@@ -415,7 +465,7 @@ export async function analyzeChanges(options = {}) {
   });
 
   const changedFunctions = functions.filter(item => changed.has(item));
-  const notes = [];
+  const notes = [...evidenceNotes];
   if (!files.length) notes.push(`No changed ${inScope.map(adapter => adapter.language).join(" or ")} files since the base; nothing to score.`);
   else if (!changedFunctions.length) notes.push("The changed files contain no changed functions (only top-level code, types, comments or deletions changed).");
   if (mutationPath && !mutationGroup) notes.push("Oximut evidence was unused because no changed TypeScript files were selected.");

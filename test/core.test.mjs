@@ -280,6 +280,36 @@ test("mutation reports must be regular files inside the project and require Type
   assert.match((await analyze({ mutationReport: "mutants.json" })).notes.join("\n"), /no changed TypeScript files were selected/);
 }));
 
+test("project evidence paths are defaults, report missing files, and can be overridden", () => withFake({ "seed.txt": "base" }, async ({ r, analyze, setReport, fake }) => {
+  await r.write("src/a.ts", LINES(3));
+  await r.write("crap-agent-tools.json", JSON.stringify({
+    coverage: { typescript: "coverage/default.json", csharp: "unused/missing.json" },
+    mutationReport: "coverage/mutants.json",
+  }));
+  await setReport(report([{ path: "src/a.ts", name: "work", line: 1, end_line: 3, complexity: 1, crap: 2 }]));
+
+  const missing = await analyze();
+  assert.equal(missing.scanners[0].coverageSupplied, false);
+  assert.ok(missing.notes.includes('TypeScript coverage was unavailable at "coverage/default.json".'));
+  assert.ok(missing.notes.includes('Oximut report was unavailable at "coverage/mutants.json".'));
+  assert.ok(!missing.notes.some(note => note.includes("unused/missing.json")));
+
+  await r.write("coverage/default.json", "{}");
+  await r.write("coverage/override.json", "{}");
+  assert.ok((await analyze()).notes.includes('TypeScript coverage used "coverage/default.json".'));
+  const overridden = await analyze({ coverage: { typescript: "coverage/override.json" } });
+  assert.ok(overridden.notes.includes('TypeScript coverage used "coverage/override.json".'));
+  assert.ok(!overridden.notes.some(note => note.includes("coverage/default.json")));
+
+  await r.write("crap-agent-tools.json", '{"coverage":{"typescript":"../outside.json"}}');
+  await assert.rejects(analyze(), failsWith("invalid_evidence_config"));
+  const disabled = await analyze({ useProjectEvidence: false });
+  assert.equal(disabled.scanners[0].coverageSupplied, false);
+  assert.ok(!disabled.notes.some(note => note.includes("coverage/")));
+  await symlink(fake.bin, path.join(r.root, "external"), "dir");
+  await assert.rejects(analyze({ coverage: "external/ts-crap", useProjectEvidence: false }), failsWith("coverage_not_found"));
+}));
+
 test("output larger than the bound is cut by rank, never by order of arrival", () => withFake({}, async ({ r, analyze, setReport }) => {
   await r.write("seed.txt", "x\n"); r.commit();
   await r.write("src/big.ts", LINES(400));

@@ -135,6 +135,7 @@ All arguments are optional, and unknown arguments are rejected.
 | `threshold` | ts-crap: project config, else 10. dotnet-crap: 10 | CRAP threshold, applied to every scanner. |
 | `coverage` | none | Native coverage JSON relative to the project root. A path when one language changed; `{"typescript": "...", "csharp": "..."}` when both did. |
 | `mutationReport` | none | An existing Oximut JSON report relative to the project root. Rejected with `language: "csharp"` and unused when no TypeScript files are selected. |
+| `useProjectEvidence` | `true` | Set to `false` to skip project defaults and use evidence passed in this call. |
 | `language` | `auto` | `auto`: every language with changed files. `typescript` or `csharp`: only that one. |
 | `scope` | `changed` | `changed`: only the functions that own a changed line. `files`: every function in the changed files. |
 
@@ -144,6 +145,25 @@ For C#, use `dotnet-crap collect --root "$PWD" --output "$PWD/coverage/cs.json" 
 (see dotnet-crap's [Coverlet guide](https://github.com/RuiCostafrg/dotnet-crap/blob/main/docs/COVERLET.md)).
 Both bind coverage to the exact source bytes, so editing a file after collecting
 coverage gives `coverage_stale`.
+
+Set project defaults in `crap-agent-tools.json` at the project root used by
+Pi or MCP. Each path is relative to that root.
+
+```json
+{
+  "coverage": {
+    "typescript": "coverage/ts-crap.json",
+    "csharp": "coverage/cs.json"
+  },
+  "mutationReport": "coverage/oximut.json"
+}
+```
+
+Per-call paths override defaults for the corresponding report or language.
+The result names the files used and missing defaults for the selected languages.
+Missing defaults are skipped, while explicitly requested missing files return
+an error. A scanner still rejects stale or invalid evidence. Use
+`{"useProjectEvidence": false}` to scan while reports are being regenerated.
 
 Oximut runs your tests against small code changes to see which faults the
 tests detect. Generate its JSON report in the same checkout using the
