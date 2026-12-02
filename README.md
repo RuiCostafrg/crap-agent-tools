@@ -160,7 +160,7 @@ Pi or MCP. Each path is relative to that root.
 ```
 
 Per-call paths override defaults for the corresponding report or language.
-The result names the files used and any configured reports that are missing.
+The result names the files used and missing defaults for the selected languages.
 Missing defaults are skipped, while explicitly requested missing files return
 an error. A scanner still rejects stale or invalid evidence. Use
 `{"useProjectEvidence": false}` to scan while reports are being regenerated.
