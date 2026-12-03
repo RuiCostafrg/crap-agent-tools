@@ -137,4 +137,10 @@ test("Pi and MCP return the same TypeScript mutation evidence", { skip }, async 
   assert.equal(item.mutation.timedOut, timeout);
   assert.ok(direct.result.structuredContent.notes.includes('Oximut report used "oximut.json".'));
   assert.match(item.missing, /Oximut mutation gate: FAIL \(1 survived/);
+  // The surviving mutant is located from the Oximut report: where it is and what it changed.
+  assert.deepEqual(item.mutation.undetectedMutants, [{
+    line: 1, column: source.indexOf("true") + 1, outcome: "survived", changedLine: true,
+    operator: "boolean-literal", original: "true", replacement: "false",
+  }]);
+  assert.match(item.missing, /Undetected mutants: line 1 `true` -> `false` \(boolean-literal, survived, changed line\)\./);
 });

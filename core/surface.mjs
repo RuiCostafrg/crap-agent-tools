@@ -64,6 +64,20 @@ const row = {
         killed: { type: "integer" }, survived: { type: "integer" }, noCoverage: { type: "integer" },
         timedOut: { type: "integer" }, equivalent: { type: "integer" }, otherInconclusive: { type: "integer" },
         failsGate: { type: "boolean" },
+        undetectedMutants: {
+          type: "array",
+          description: "Up to 5 survived or unreached mutants this function owns, those on changed lines first.",
+          items: {
+            type: "object",
+            properties: {
+              line: { type: "integer" }, column: { type: "integer" },
+              outcome: { type: "string", enum: ["survived", "not_reached"] }, changedLine: { type: "boolean" },
+              operator: { type: "string" }, original: { type: "string" }, replacement: { type: "string" },
+            },
+          },
+        },
+        undetectedOmitted: { type: "integer", description: "Undetected mutants beyond the listed ones." },
+        undetectedLocations: { type: "string", enum: ["unavailable"], description: "Set when the report's mutants could not be matched to this function exactly." },
       },
     },
   },

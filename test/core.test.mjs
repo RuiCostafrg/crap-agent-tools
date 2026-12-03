@@ -254,7 +254,9 @@ test("mutation evidence can fail a function below the CRAP threshold", () => wit
   assert.equal(answer.functions[0].crap, 2);
   assert.deepEqual(answer.functions[0].mutation, {
     evidence: "scored", killed: 1, survived: 1, noCoverage: 1, timedOut: 1, equivalent: 0, otherInconclusive: 0, failsGate: true,
+    undetectedLocations: "unavailable",
   });
+  assert.match(answer.functions[0].missing, /Mutant locations unavailable/);
   assert.match(formatAnswer(answer), /Oximut mutation gate: FAIL \(1 survived, 1 not reached, 1 timed out, 1 killed\)/);
   assert.doesNotMatch(answer.functions[0].missing, /It needs at least/);
   assert.ok(answer.notes.some(note => /Oximut evidence is partial/.test(note)));
@@ -269,6 +271,55 @@ test("mutation evidence can fail a function below the CRAP threshold", () => wit
   await assert.rejects(analyze(options, modern), failsWith("invalid_scanner_output"));
   await setReport(report([row]));
   await assert.rejects(analyze(options, modern), failsWith("invalid_scanner_output"));
+}));
+
+test("undetected mutants are located by function, equivalents left out, changed lines first, bounded", () => withFake({ "src/a.ts": LINES(30) }, async ({ r, analyze, setReport }) => {
+  await r.write("src/a.ts", LINES(30).replace("// line 12\n", "// edited 12\n"));
+  const file = path.join(r.root, "src/a.ts");
+  const outer = { path: "src/a.ts", name: "outer", line: 1, end_line: 20, complexity: 2, crap: 6, failed: true, identity: "a".repeat(64) };
+  const inner = { path: "src/a.ts", name: "outer.inner", line: 10, end_line: 14, complexity: 1, crap: 2, failed: true, identity: "b".repeat(64) };
+  const counts = (survived, noCoverage, equivalent, name, line) => ({
+    path: "src/a.ts", name, line, column: 1, identity: (name === "outer" ? "a" : "b").repeat(64),
+    evidence: "scored", mutants: survived + noCoverage + equivalent, killed: 0, survived, no_coverage: noCoverage, timeout: 0,
+    invalid: 0, infrastructure_error: 0, resource_exhausted: 0, skipped: 0, equivalent, failed: true,
+  });
+  const mutant = (line, outcome, operator = "boolean-literal", original = "true", replacement = "false") => ({
+    id: String(line).repeat(64).slice(0, 64), file, operator, original, replacement, outcome, tests: {}, errors: [],
+    location: { start: { offset: 0, line, column: 3 }, end: { offset: 4, line, column: 7 } },
+  });
+  const setMutants = mutants => r.write("oximut.json", JSON.stringify({ schemaVersion: 1, mutants }));
+  const mutation = functions => ({ tool: "oximut", report_schema_version: 1, run_complete: true, mutators: "all", functions });
+  const modern = { FAKE_VERSION: "ts-crap 3.0.1", FAKE_EXIT: "1" };
+  const analyzeMutants = async () => (await analyze({ mutationReport: "oximut.json", scope: "files" }, modern)).functions;
+
+  // outer owns lines 2-8 and 16-19; inner owns 11-13 (12 changed). One outer survivor is an acknowledged equivalent.
+  await r.write("ts-crap.json", JSON.stringify({ version: 1, mutation: { equivalent: [
+    { path: "src/a.ts", identity: "a".repeat(64), operator: "equality", original: "===", replacement: "!==", reason: "no observable change" },
+  ] } }));
+  await setMutants([
+    mutant(2, "survived"), mutant(3, "no_coverage"), mutant(4, "survived"), mutant(5, "survived"), mutant(6, "survived"),
+    mutant(7, "survived"), mutant(16, "survived", "equality", "===", "!=="), mutant(8, "killed"),
+    mutant(13, "survived"), mutant(12, "no_coverage", "arithmetic", "+", "-"), mutant(30, "survived"),
+  ]);
+  await setReport(report([outer, inner], { mutation: mutation([counts(5, 1, 1, "outer", 1), counts(1, 1, 0, "outer.inner", 10)]) }));
+  const [first, second] = await analyzeMutants();
+  assert.equal(first.name, "outer");
+  assert.deepEqual(first.mutation.undetectedMutants.map(m => [m.line, m.outcome]),
+    [[2, "survived"], [3, "not_reached"], [4, "survived"], [5, "survived"], [6, "survived"]]);
+  assert.equal(first.mutation.undetectedOmitted, 1);
+  assert.match(first.missing, /Undetected mutants: line 2 `true` -> `false` \(boolean-literal, survived\);.*; and 1 more\./);
+  assert.equal(second.name, "outer.inner");
+  assert.deepEqual(second.mutation.undetectedMutants, [
+    { line: 12, column: 3, outcome: "not_reached", changedLine: true, operator: "arithmetic", original: "+", replacement: "-" },
+    { line: 13, column: 3, outcome: "survived", changedLine: false, operator: "boolean-literal", original: "true", replacement: "false" },
+  ]);
+  assert.match(second.missing, /line 12 `\+` -> `-` \(arithmetic, not reached, changed line\)/);
+
+  // Counts that disagree with ts-crap's: no list, never a guessed one.
+  await setMutants([mutant(13, "survived")]);
+  const [, mismatched] = await analyzeMutants();
+  assert.equal(mismatched.mutation.undetectedLocations, "unavailable");
+  assert.equal(mismatched.mutation.undetectedMutants, undefined);
 }));
 
 test("mutation reports must be regular files inside the project and require TypeScript", () => withFake({ "seed.txt": "base" }, async ({ r, analyze, fake }) => {

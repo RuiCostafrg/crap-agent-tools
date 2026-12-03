@@ -182,6 +182,43 @@ dotnet-crap 0.1.0 with a pinned checksum); full suite 36/36 with real ts-crap
   The current CI matrix pins that version and includes a timeout fixture that
   checks parity between Pi and MCP.
 
+### M8 — Project evidence defaults — done
+
+Merged in PR #4.
+
+- `crap-agent-tools.json` at the project root can name default coverage files
+  per language and an Oximut report. Both Pi and MCP use them.
+- Per-call paths override the defaults. Missing defaults are skipped with a
+  note, while a missing path passed explicitly is an error.
+- `useProjectEvidence: false` turns the defaults off for one call.
+
+### M9 — Undetected mutant locations — done
+
+The follow-up named after M7: say *which* mutants survived or went unreached,
+not only how many.
+
+- ts-crap reports per-function counts only, so `readMutants` in the
+  TypeScript adapter reads the Oximut report ts-crap has already accepted.
+- It assigns each survived or unreached mutant to the innermost function
+  whose lines contain the whole edit.
+- It leaves out acknowledged equivalents, using ts-crap's matching rule on
+  path, function identity, operator, original and replacement.
+- It lists up to 5 per function, those on changed lines first.
+
+**Acceptance:**
+- Locations appear only when the matched counts equal ts-crap's. Otherwise
+  the function is marked `undetectedLocations: "unavailable"`.
+- Covered by a fake-scanner test (nesting, equivalents, ordering, the bound,
+  a count mismatch) and the real ts-crap test through Pi and MCP.
+
+**Status (met):** full suite 42/42 locally with ts-crap 3.0.1, dotnet-crap
+1.0.0 and Pi 1.7.0.
+
+*Limit:* matching is by line, because ts-crap's function spans use UTF-8 byte
+columns and Oximut's locations use UTF-16 columns. Two functions on one line
+make the match ambiguous. The count check then withholds the locations rather
+than guessing.
+
 ## Out of scope
 
 - Editing code or writing tests on the agent's behalf.

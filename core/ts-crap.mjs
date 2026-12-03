@@ -11,6 +11,8 @@ const SOURCE = /\.(?:ts|tsx|mts|cts)$/;
 const DECLARATION = /\.d\.(?:ts|mts|cts)$/;
 const DEFAULT_EXCLUDED = ["node_modules", ".git", "target", "dist", "build", "coverage"];
 const MAX_CONFIG_BYTES = 1024 * 1024;
+const MAX_MUTATION_REPORT_BYTES = 32 * 1024 * 1024;
+const UNDETECTED = ["survived", "no_coverage"];
 const invalid = reason => invalidReport("ts-crap", reason);
 const mutationOutcomes = ["killed", "survived", "no_coverage", "timeout", "invalid", "infrastructure_error", "resource_exhausted", "skipped"];
 
@@ -40,6 +42,7 @@ function parseMutation(report, functions) {
         item.failed !== (item.survived > 0 || item.no_coverage > 0) || (item.failed && !source.failed)) {
       throw invalid(`${at} has inconsistent mutation evidence`);
     }
+    functions[index].identity = source.identity;
     functions[index].mutation = {
       evidence: item.evidence,
       killed: item.killed, survived: item.survived, noCoverage: item.no_coverage,
@@ -49,6 +52,64 @@ function parseMutation(report, functions) {
     };
   });
   return { tool: "oximut", runComplete: mutation.run_complete, mutatorScope: mutation.mutators };
+}
+
+/** Equivalent-mutant acknowledgments from ts-crap.json, as ts-crap matches them. */
+async function equivalentEntries(root) {
+  const text = await readBounded(path.join(root, "ts-crap.json"), MAX_CONFIG_BYTES);
+  try {
+    const entries = JSON.parse(text ?? "null")?.mutation?.equivalent;
+    return Array.isArray(entries) ? entries.filter(entry => entry && typeof entry === "object") : [];
+  } catch {
+    return [];
+  }
+}
+
+const isText = value => typeof value === "string";
+const position = value => value && isLine(value.line) && isLine(value.column) ? value : null;
+
+/**
+ * Attach the undetected (survived or unreached) mutants of each function from
+ * the Oximut report ts-crap has already accepted. ts-crap reports counts only,
+ * so mutants are matched here: a mutant belongs to the innermost function whose
+ * lines contain its whole edit, and acknowledged equivalents are left out the
+ * way ts-crap leaves them out. A function gets its list only when the matched
+ * counts equal ts-crap's; otherwise its locations are marked unavailable, so
+ * a wrong location is never shown.
+ */
+async function readMutants(reportPath, root, functions) {
+  const scored = functions.filter(item => item.mutation && item.mutation.survived + item.mutation.noCoverage > 0);
+  if (!scored.length) return;
+  const found = new Map(scored.map(item => [item, []]));
+  let mutants = null;
+  try { mutants = JSON.parse((await readBounded(reportPath, MAX_MUTATION_REPORT_BYTES)) ?? "null")?.mutants; } catch { /* unavailable below */ }
+  const equivalents = Array.isArray(mutants) ? await equivalentEntries(root) : [];
+  for (const mutant of Array.isArray(mutants) ? mutants : []) {
+    if (!mutant || !UNDETECTED.includes(mutant.outcome) || !isText(mutant.file) || !isText(mutant.operator) ||
+        !isText(mutant.original) || !isText(mutant.replacement)) continue;
+    const start = position(mutant.location?.start), end = position(mutant.location?.end);
+    if (!start || !end || end.line < start.line) continue;
+    const relative = path.relative(root, mutant.file).split(path.sep).join("/");
+    if (!isPath(relative) || path.isAbsolute(relative)) continue;
+    const containing = functions.filter(item => item.path === relative && item.line <= start.line && end.line <= item.endLine);
+    if (!containing.length) continue;
+    const span = Math.min(...containing.map(item => item.endLine - item.line));
+    const innermost = containing.filter(item => item.endLine - item.line === span);
+    if (innermost.length !== 1 || !found.has(innermost[0])) continue;
+    const owner = innermost[0];
+    if (mutant.outcome === "survived" && equivalents.some(entry => entry.path === relative && entry.identity === owner.identity &&
+        entry.operator === mutant.operator && entry.original === mutant.original && entry.replacement === mutant.replacement)) continue;
+    found.get(owner).push({
+      line: start.line, column: start.column, endLine: end.line,
+      outcome: mutant.outcome === "survived" ? "survived" : "not_reached",
+      operator: mutant.operator, original: mutant.original, replacement: mutant.replacement,
+    });
+  }
+  for (const [item, list] of found) {
+    const survived = list.filter(entry => entry.outcome === "survived").length;
+    if (survived === item.mutation.survived && list.length - survived === item.mutation.noCoverage) item.undetectedMutants = list;
+    else item.undetectedMutants = null;
+  }
 }
 
 export const tsCrap = {
@@ -161,6 +222,9 @@ export const tsCrap = {
 
   /** Line hits from the native coverage-v1 file, or null. */
   readCoverage: readNativeCoverage,
+
+  /** Undetected mutants per function, from the Oximut report ts-crap accepted. */
+  readMutants,
 
   /** ts-crap reports unparsable files itself (--on-syntax-error report). */
   syntaxErrorPath: () => null,

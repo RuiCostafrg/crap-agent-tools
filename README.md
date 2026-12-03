@@ -173,6 +173,25 @@ TypeScript mutation gate. The result includes per-function outcome counts
 and marks incomplete or filtered mutation evidence. Mutation gate failures
 rank with CRAP threshold failures. The CRAP score itself uses line coverage.
 
+The result also names each function's undetected mutants: the ones that
+survived or that no test reached. It lists up to 5 per function, with those on
+changed lines first, each with its line, column, operator, original text and
+replacement:
+
+```text
+Undetected mutants: line 12 `+` -> `-` (arithmetic, not reached, changed line); line 13 `true` -> `false` (boolean-literal, survived).
+```
+
+ts-crap reports counts per function, not mutant locations, so this tool reads
+the Oximut report ts-crap has already accepted:
+- It assigns each mutant to the innermost function whose lines contain the
+  whole edit.
+- It leaves out survivors acknowledged as equivalent in `ts-crap.json`, using
+  ts-crap's matching rule.
+- It lists a function's mutants only when its matched counts equal ts-crap's.
+  Otherwise the function gets `undetectedLocations: "unavailable"`, so a
+  location is never guessed. That can happen when two functions share a line.
+
 Mutation evidence needs ts-crap 2.6.0 or newer. Oximut 1.0.0 reports that
 contain timed-out mutants need ts-crap 3.0.1 or newer.
 Older scanners that reject those reports surface `mutation_report_invalid`.
@@ -334,7 +353,11 @@ report roles needs only another object of this shape:
 The TypeScript adapter checks that each mutation row matches its scored function
 and adds an optional `mutation` object to the function and scanner results.
 This preserves the v2 result schema. ts-crap handles source binding, report
-validation, and mutant-to-function ownership.
+validation, and the gate's mutant-to-function ownership. `readMutants` (an
+optional adapter member) adds mutant locations from the accepted report.
+It is used only when its counts agree with the scanner's.
+dotnet-crap has no mutation input yet; a C# adapter would use the same members
+once one exists.
 
 ## Layout
 
