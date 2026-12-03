@@ -485,3 +485,20 @@ test("real ts-crap: committed branch changes, excluded and unparsable files", re
     assert.deepEqual(await analyzeChanges({ ...options, base: "main" }), answer);
   } finally { await r.cleanup(); }
 });
+
+test("an adapter with only one mutation-location member keeps counts and gets no locations", () => withFake({ "src/a.ts": LINES(3) }, async ({ r, analyze, setReport }) => {
+  await r.write("src/a.ts", LINES(3).replace("// line 2\n", "// edited 2\n"));
+  await r.write("oximut.json", JSON.stringify({ schemaVersion: 1, mutants: [] }));
+  const identity = "c".repeat(64);
+  await setReport(report([{ path: "src/a.ts", name: "f", line: 1, end_line: 3, complexity: 1, crap: 2, failed: true, identity }], {
+    mutation: { tool: "oximut", report_schema_version: 1, run_complete: true, mutators: "all", functions: [{
+      path: "src/a.ts", name: "f", line: 1, column: 1, identity, evidence: "scored", mutants: 1, killed: 0, survived: 1,
+      no_coverage: 0, timeout: 0, invalid: 0, infrastructure_error: 0, resource_exhausted: 0, skipped: 0, failed: true,
+    }] },
+  }));
+  const { readMutants, ...partial } = tsCrap;
+  const [item] = (await analyze({ adapters: [partial], mutationReport: "oximut.json" }, { FAKE_VERSION: "ts-crap 3.0.1", FAKE_EXIT: "1" })).functions;
+  assert.equal(item.mutation.survived, 1);
+  assert.equal(item.mutation.undetectedMutants, undefined);
+  assert.equal(item.mutation.undetectedLocations, undefined);
+}));

@@ -191,9 +191,10 @@ the Oximut report ts-crap has already accepted:
   ts-crap's matching rule.
 - It does not attribute a mutant on a line where two functions' code can
   meet: a function's first or last line inside another function. On a
-  function's first line, the mutant must not start before the function's
-  column. The column is compared only on ASCII lines, where ts-crap's byte
-  columns and Oximut's UTF-16 columns agree.
+  function's first line, the mutant must start at or after the function's
+  column. That comparison needs an ASCII line, where ts-crap's byte columns and
+  Oximut's UTF-16 columns agree. A mutant on a non-ASCII first line is left out,
+  so its function's locations become unavailable.
 - It reads the report and `ts-crap.json` once before the scan, and uses them
   only if both files are unchanged afterwards.
 - It lists a function's mutants only when its matched counts equal ts-crap's.

@@ -449,7 +449,8 @@ export async function analyzeChanges(options = {}) {
       throw error;
     }
     group.coveragePath = coveragePaths.get(adapter.id);
-    const mutationSnapshot = group === mutationGroup && adapter.snapshotMutationEvidence
+    // Locations need both optional members; an adapter with only one gets counts alone.
+    const mutationSnapshot = group === mutationGroup && adapter.snapshotMutationEvidence && adapter.readMutants
       ? await adapter.snapshotMutationEvidence(mutationPath, root) : undefined;
     group.report = await scanFiles({
       adapter, scanner: group.scanner, root, paths: group.files.map(file => file.path),
