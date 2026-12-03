@@ -274,7 +274,7 @@ test("mutation evidence can fail a function below the CRAP threshold", () => wit
 }));
 
 test("undetected mutants are located by function, equivalents left out, changed lines first, bounded", () => withFake({ "src/a.ts": LINES(30) }, async ({ r, analyze, setReport }) => {
-  await r.write("src/a.ts", LINES(30).replace("// line 12\n", "// edited 12\n"));
+  await r.write("src/a.ts", LINES(30).replace("// line 12\n", "// edited 12\n").replace("// line 7\n", "// edited 7\n"));
   const file = path.join(r.root, "src/a.ts");
   const outer = { path: "src/a.ts", name: "outer", line: 1, end_line: 20, complexity: 2, crap: 6, failed: true, identity: "a".repeat(64) };
   const inner = { path: "src/a.ts", name: "outer.inner", line: 10, end_line: 14, complexity: 1, crap: 2, failed: true, identity: "b".repeat(64) };
@@ -304,10 +304,11 @@ test("undetected mutants are located by function, equivalents left out, changed 
   await setReport(report([outer, inner], { mutation: mutation([counts(5, 1, 1, "outer", 1), counts(1, 1, 0, "outer.inner", 10)]) }));
   const [first, second] = await analyzeMutants();
   assert.equal(first.name, "outer");
-  assert.deepEqual(first.mutation.undetectedMutants.map(m => [m.line, m.outcome]),
-    [[2, "survived"], [3, "not_reached"], [4, "survived"], [5, "survived"], [6, "survived"]]);
+  // Line 7 changed: it is listed first, ahead of lines 2-6, and line 6 falls past the cut.
+  assert.deepEqual(first.mutation.undetectedMutants.map(m => [m.line, m.outcome, m.changedLine]),
+    [[7, "survived", true], [2, "survived", false], [3, "not_reached", false], [4, "survived", false], [5, "survived", false]]);
   assert.equal(first.mutation.undetectedOmitted, 1);
-  assert.match(first.missing, /Undetected mutants: line 2 "true" -> "false" \("boolean-literal", survived\);.*; and 1 more\./);
+  assert.match(first.missing, /Undetected mutants: line 7 "true" -> "false" \("boolean-literal", survived, changed line\); line 2 .*; and 1 more\./);
   assert.equal(second.name, "outer.inner");
   assert.deepEqual(second.mutation.undetectedMutants, [
     { line: 12, column: 3, outcome: "not_reached", changedLine: true, operator: "arithmetic", original: "+", replacement: "-" },

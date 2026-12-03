@@ -175,8 +175,9 @@ rank with CRAP threshold failures. The CRAP score itself uses line coverage.
 
 The result also names each function's undetected mutants: the ones that
 survived or that no test reached. It lists up to 5 per function, with those on
-changed lines first, each with its line, column, operator, original text and
-replacement:
+changed lines first. The structured result gives each one's line, column,
+operator, original text and replacement. The text answer leaves out the
+column:
 
 ```text
 Undetected mutants: line 12 "+" -> "-" ("arithmetic", not reached, changed line); line 13 "true" -> "false" ("boolean-literal", survived).
@@ -356,15 +357,18 @@ report roles needs only another object of this shape:
 | `parseReport(text)` | Validates the report and returns `{ threshold, failed, completenessFailed, functions[], syntaxErrors[] }`, each function with `path, line, endLine, column, name, complexity, coverage, coverageMeasured, crap, failed` |
 | `syntaxErrorPath(stderr)` | For scanners that stop on invalid source: the file to rescan without, or `null` |
 | `readCoverage(file)` | Per-line hit counts for the "lines never executed" evidence, or `null` |
+| `snapshotMutationEvidence(reportPath, root)`, `readMutants(snapshot, functions)` | Optional. Read the mutation evidence before the scan, then attach each function's undetected mutants after it (or mark them unavailable) |
 
 ### Mutation evidence
 
 The TypeScript adapter checks that each mutation row matches its scored function
 and adds an optional `mutation` object to the function and scanner results.
 This preserves the v2 result schema. ts-crap handles source binding, report
-validation, and the gate's mutant-to-function ownership. `readMutants` (an
-optional adapter member) adds mutant locations from the accepted report.
-It is used only when its counts agree with the scanner's.
+validation, and the gate's mutant-to-function ownership. The optional
+`snapshotMutationEvidence` and `readMutants` members add mutant locations
+from the accepted report. Agreement with the scanner's counts is checked per
+function. A function whose counts disagree is marked unavailable, and the
+others keep their lists.
 dotnet-crap has no mutation input yet; a C# adapter would use the same members
 once one exists.
 

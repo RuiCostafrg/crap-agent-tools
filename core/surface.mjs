@@ -66,6 +66,7 @@ const row = {
         failsGate: { type: "boolean" },
         undetectedMutants: {
           type: "array",
+          maxItems: 5,
           description: "Up to 5 survived or unreached mutants this function owns, those on changed lines first.",
           items: {
             type: "object",
