@@ -54,51 +54,110 @@ function parseMutation(report, functions) {
   return { tool: "oximut", runComplete: mutation.run_complete, mutatorScope: mutation.mutators };
 }
 
-/** Equivalent-mutant acknowledgments from ts-crap.json, as ts-crap matches them. */
-async function equivalentEntries(root) {
-  const text = await readBounded(path.join(root, "ts-crap.json"), MAX_CONFIG_BYTES);
+const isText = value => typeof value === "string";
+const position = value => value && isLine(value.line) && isLine(value.column) ? value : null;
+const equivalentKey = (file, identity, operator, original, replacement) => JSON.stringify([file, identity, operator, original, replacement]);
+const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * The mutation evidence as ts-crap is about to read it: the Oximut report and
+ * ts-crap.json (its equivalent acknowledgments), read once before the scan.
+ */
+async function snapshotMutationEvidence(reportPath, root) {
+  return {
+    reportPath, root,
+    report: await readBounded(reportPath, MAX_MUTATION_REPORT_BYTES),
+    config: await readBounded(path.join(root, "ts-crap.json"), MAX_CONFIG_BYTES),
+  };
+}
+
+/** Equivalent acknowledgments from a ts-crap.json text, keyed exactly as ts-crap matches them. */
+function equivalentKeys(configText) {
   try {
-    const entries = JSON.parse(text ?? "null")?.mutation?.equivalent;
-    return Array.isArray(entries) ? entries.filter(entry => entry && typeof entry === "object") : [];
+    const entries = JSON.parse(configText ?? "null")?.mutation?.equivalent;
+    if (!Array.isArray(entries)) return new Set();
+    return new Set(entries.filter(entry => entry && typeof entry === "object")
+      .map(entry => equivalentKey(entry.path, entry.identity, entry.operator, entry.original, entry.replacement)));
   } catch {
-    return [];
+    return new Set();
   }
 }
 
-const isText = value => typeof value === "string";
-const position = value => value && isLine(value.line) && isLine(value.column) ? value : null;
+/** Lines that can hold code of two functions: a function's first or last line inside another function's span. */
+function sharedLines(functionsInFile) {
+  const shared = new Set();
+  for (const item of functionsInFile) {
+    for (const line of new Set([item.line, item.endLine])) {
+      if (functionsInFile.some(other => other !== item && other.line <= line && line <= other.endLine)) shared.add(line);
+    }
+  }
+  return shared;
+}
 
 /**
- * Attach the undetected (survived or unreached) mutants of each function from
- * the Oximut report ts-crap has already accepted. ts-crap reports counts only,
- * so mutants are matched here: a mutant belongs to the innermost function whose
- * lines contain its whole edit, and acknowledged equivalents are left out the
- * way ts-crap leaves them out. A function gets its list only when the matched
- * counts equal ts-crap's; otherwise its locations are marked unavailable, so
- * a wrong location is never shown.
+ * Attach the undetected (survived or unreached) mutants of each function, from
+ * the snapshot of the evidence ts-crap accepted. ts-crap reports counts only,
+ * so mutants are matched here:
+ *   - a mutant belongs to the innermost function whose lines contain its whole edit;
+ *   - a mutant touching a line shared by two functions is not attributed (no end
+ *     columns to split it), and on a function's first line its start column
+ *     must not precede the function's (compared only on ASCII lines, where
+ *     ts-crap's byte columns and Oximut's UTF-16 columns agree);
+ *   - acknowledged equivalents are left out the way ts-crap leaves them out.
+ * A function gets its list only when the matched counts equal ts-crap's, and
+ * only when the evidence files still hold the bytes ts-crap read; otherwise its
+ * locations are marked unavailable, so a wrong location is never shown.
  */
-async function readMutants(reportPath, root, functions) {
+async function readMutants(snapshot, functions) {
   const scored = functions.filter(item => item.mutation && item.mutation.survived + item.mutation.noCoverage > 0);
   if (!scored.length) return;
+  const unavailable = () => { for (const item of scored) item.undetectedMutants = null; };
+  if (!snapshot || snapshot.report === null ||
+      (await readBounded(snapshot.reportPath, MAX_MUTATION_REPORT_BYTES)) !== snapshot.report ||
+      (await readBounded(path.join(snapshot.root, "ts-crap.json"), MAX_CONFIG_BYTES)) !== snapshot.config) {
+    return unavailable();
+  }
+  let mutants;
+  try { mutants = JSON.parse(snapshot.report)?.mutants; } catch { return unavailable(); }
+  if (!Array.isArray(mutants)) return unavailable();
+
+  const equivalents = equivalentKeys(snapshot.config);
+  const byPath = new Map();
+  for (const item of functions) {
+    if (!byPath.has(item.path)) byPath.set(item.path, []);
+    byPath.get(item.path).push(item);
+  }
+  const fileInfo = new Map();
+  const infoFor = async relative => {
+    if (!fileInfo.has(relative)) {
+      const source = await readBounded(path.join(snapshot.root, relative), MAX_SOURCE_BYTES);
+      fileInfo.set(relative, { shared: sharedLines(byPath.get(relative)), lines: source === null ? null : source.split(/\r\n|\r|\n/) });
+    }
+    return fileInfo.get(relative);
+  };
   const found = new Map(scored.map(item => [item, []]));
-  let mutants = null;
-  try { mutants = JSON.parse((await readBounded(reportPath, MAX_MUTATION_REPORT_BYTES)) ?? "null")?.mutants; } catch { /* unavailable below */ }
-  const equivalents = Array.isArray(mutants) ? await equivalentEntries(root) : [];
-  for (const mutant of Array.isArray(mutants) ? mutants : []) {
+  for (const mutant of mutants) {
     if (!mutant || !UNDETECTED.includes(mutant.outcome) || !isText(mutant.file) || !isText(mutant.operator) ||
         !isText(mutant.original) || !isText(mutant.replacement)) continue;
     const start = position(mutant.location?.start), end = position(mutant.location?.end);
     if (!start || !end || end.line < start.line) continue;
-    const relative = path.relative(root, mutant.file).split(path.sep).join("/");
-    if (!isPath(relative) || path.isAbsolute(relative)) continue;
-    const containing = functions.filter(item => item.path === relative && item.line <= start.line && end.line <= item.endLine);
+    const relative = path.relative(snapshot.root, mutant.file).split(path.sep).join("/");
+    if (!isPath(relative) || !byPath.has(relative)) continue;
+    const inFile = byPath.get(relative);
+    const containing = inFile.filter(item => item.line <= start.line && end.line <= item.endLine);
     if (!containing.length) continue;
     const span = Math.min(...containing.map(item => item.endLine - item.line));
     const innermost = containing.filter(item => item.endLine - item.line === span);
     if (innermost.length !== 1 || !found.has(innermost[0])) continue;
     const owner = innermost[0];
-    if (mutant.outcome === "survived" && equivalents.some(entry => entry.path === relative && entry.identity === owner.identity &&
-        entry.operator === mutant.operator && entry.original === mutant.original && entry.replacement === mutant.replacement)) continue;
+    const info = await infoFor(relative);
+    if (info.shared.has(start.line) || info.shared.has(end.line)) continue;
+    if (start.line === owner.line) {
+      const text = info.lines?.[start.line - 1];
+      if (text === undefined || !/^[\x00-\x7f]*$/.test(text) || start.column < owner.column) continue;
+    }
+    if (mutant.outcome === "survived" &&
+        equivalents.has(equivalentKey(relative, owner.identity, mutant.operator, mutant.original, mutant.replacement))) continue;
     found.get(owner).push({
       line: start.line, column: start.column, endLine: end.line,
       outcome: mutant.outcome === "survived" ? "survived" : "not_reached",
@@ -107,8 +166,7 @@ async function readMutants(reportPath, root, functions) {
   }
   for (const [item, list] of found) {
     const survived = list.filter(entry => entry.outcome === "survived").length;
-    if (survived === item.mutation.survived && list.length - survived === item.mutation.noCoverage) item.undetectedMutants = list;
-    else item.undetectedMutants = null;
+    item.undetectedMutants = survived === item.mutation.survived && list.length - survived === item.mutation.noCoverage ? list : null;
   }
 }
 
@@ -223,7 +281,8 @@ export const tsCrap = {
   /** Line hits from the native coverage-v1 file, or null. */
   readCoverage: readNativeCoverage,
 
-  /** Undetected mutants per function, from the Oximut report ts-crap accepted. */
+  /** Undetected mutants per function: snapshot the evidence before the scan, match it after. */
+  snapshotMutationEvidence,
   readMutants,
 
   /** ts-crap reports unparsable files itself (--on-syntax-error report). */

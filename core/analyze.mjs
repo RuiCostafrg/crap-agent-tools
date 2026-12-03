@@ -251,7 +251,7 @@ function describeUndetected(mutation) {
   }
   if (!mutation.undetectedMutants?.length) return "";
   const listed = mutation.undetectedMutants.map(entry =>
-    `line ${entry.line} \`${entry.original}\` -> \`${entry.replacement}\` (${entry.operator}, ${entry.outcome === "survived" ? "survived" : "not reached"}${entry.changedLine ? ", changed line" : ""})`);
+    `line ${entry.line} ${JSON.stringify(entry.original)} -> ${JSON.stringify(entry.replacement)} (${JSON.stringify(entry.operator)}, ${entry.outcome === "survived" ? "survived" : "not reached"}${entry.changedLine ? ", changed line" : ""})`);
   return ` Undetected mutants: ${listed.join("; ")}${mutation.undetectedOmitted ? `; and ${mutation.undetectedOmitted} more` : ""}.`;
 }
 
@@ -449,13 +449,15 @@ export async function analyzeChanges(options = {}) {
       throw error;
     }
     group.coveragePath = coveragePaths.get(adapter.id);
+    const mutationSnapshot = group === mutationGroup && adapter.snapshotMutationEvidence
+      ? await adapter.snapshotMutationEvidence(mutationPath, root) : undefined;
     group.report = await scanFiles({
       adapter, scanner: group.scanner, root, paths: group.files.map(file => file.path),
       coverage: group.coveragePath, mutationReport: group === mutationGroup ? mutationPath : undefined,
       threshold, env, signal, timeoutMs,
     });
     group.coverageMap = group.coveragePath ? await adapter.readCoverage(group.coveragePath) : null;
-    if (group === mutationGroup && adapter.readMutants) await adapter.readMutants(mutationPath, root, group.report.functions);
+    if (mutationSnapshot) await adapter.readMutants(mutationSnapshot, group.report.functions);
   }
 
   const functions = groups.flatMap(group => group.report.functions.map(item => ({ ...item, group })));

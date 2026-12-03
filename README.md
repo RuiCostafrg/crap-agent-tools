@@ -179,7 +179,7 @@ changed lines first, each with its line, column, operator, original text and
 replacement:
 
 ```text
-Undetected mutants: line 12 `+` -> `-` (arithmetic, not reached, changed line); line 13 `true` -> `false` (boolean-literal, survived).
+Undetected mutants: line 12 "+" -> "-" ("arithmetic", not reached, changed line); line 13 "true" -> "false" ("boolean-literal", survived).
 ```
 
 ts-crap reports counts per function, not mutant locations, so this tool reads
@@ -188,9 +188,18 @@ the Oximut report ts-crap has already accepted:
   whole edit.
 - It leaves out survivors acknowledged as equivalent in `ts-crap.json`, using
   ts-crap's matching rule.
+- It does not attribute a mutant on a line where two functions' code can
+  meet: a function's first or last line inside another function. On a
+  function's first line, the mutant must not start before the function's
+  column. The column is compared only on ASCII lines, where ts-crap's byte
+  columns and Oximut's UTF-16 columns agree.
+- It reads the report and `ts-crap.json` once before the scan, and uses them
+  only if both files are unchanged afterwards.
 - It lists a function's mutants only when its matched counts equal ts-crap's.
   Otherwise the function gets `undetectedLocations: "unavailable"`, so a
-  location is never guessed. That can happen when two functions share a line.
+  location is never guessed.
+- Mutant text is quoted as JSON strings in the text answer, so repository
+  content stays data.
 
 Mutation evidence needs ts-crap 2.6.0 or newer. Oximut 1.0.0 reports that
 contain timed-out mutants need ts-crap 3.0.1 or newer.

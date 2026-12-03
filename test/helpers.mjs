@@ -50,7 +50,7 @@ export async function repo(files = {}) {
  * named with `prefix`: VERSION (default "<name> <version>"), REPORT (file whose bytes
  * are printed), EXIT, STDERR, SLEEP_MS, ARGS_LOG (file that receives the scan
  * arguments), SYNTAX (a path: when it is among the arguments, fail the way
- * dotnet-crap does on invalid C#).
+ * dotnet-crap does on invalid C#), TOUCH (a file to change while "scanning").
  */
 export async function fakeScanner({ name = "ts-crap", version = "2.4.0", prefix = "FAKE_" } = {}) {
   const bin = await tempDir("crap-agent-fake-");
@@ -60,6 +60,7 @@ const args = process.argv.slice(2);
 const env = key => process.env["${prefix}" + key];
 if (args[0] === "--version") { process.stdout.write((env("VERSION") ?? "${name} ${version}") + "\\n"); process.exit(0); }
 if (env("ARGS_LOG")) fs.appendFileSync(env("ARGS_LOG"), JSON.stringify(args) + "\\n");
+if (env("TOUCH")) fs.appendFileSync(env("TOUCH"), " ");
 const finish = () => {
   if (env("SYNTAX") && args.includes(env("SYNTAX"))) {
     process.stderr.write("error: invalid C# syntax in " + env("SYNTAX") + "\\n");

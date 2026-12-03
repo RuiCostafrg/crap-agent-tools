@@ -142,5 +142,5 @@ test("Pi and MCP return the same TypeScript mutation evidence", { skip }, async 
     line: 1, column: source.indexOf("true") + 1, outcome: "survived", changedLine: true,
     operator: "boolean-literal", original: "true", replacement: "false",
   }]);
-  assert.match(item.missing, /Undetected mutants: line 1 `true` -> `false` \(boolean-literal, survived, changed line\)\./);
+  assert.match(item.missing, /Undetected mutants: line 1 "true" -> "false" \("boolean-literal", survived, changed line\)\./);
 });
