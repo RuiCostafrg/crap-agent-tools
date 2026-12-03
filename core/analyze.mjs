@@ -225,6 +225,36 @@ function describeEvidence(item, { coverageSupplied, coverageMap, changedLines, n
   return { kind, statement, ...extra };
 }
 
+const MAX_LISTED_MUTANTS = 5;
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/** The undetected mutants worth naming first: on changed lines, then by position. Bounded. */
+function undetectedDetails(item, changedLine) {
+  if (item.undetectedMutants === undefined) return {};
+  if (item.undetectedMutants === null) return { undetectedLocations: "unavailable" };
+  const sorted = item.undetectedMutants
+    .map(entry => ({ ...entry, changedLine: changedLine(entry.line) }))
+    .sort((a, b) => Number(b.changedLine) - Number(a.changedLine) || a.line - b.line || a.column - b.column ||
+      compareText(a.operator, b.operator) || compareText(a.original, b.original) || compareText(a.replacement, b.replacement));
+  return {
+    undetectedMutants: sorted.slice(0, MAX_LISTED_MUTANTS).map(entry => ({
+      line: entry.line, column: entry.column, outcome: entry.outcome, changedLine: entry.changedLine,
+      operator: cleanText(entry.operator, 40), original: cleanText(entry.original, 60), replacement: cleanText(entry.replacement, 60),
+    })),
+    ...(sorted.length > MAX_LISTED_MUTANTS ? { undetectedOmitted: sorted.length - MAX_LISTED_MUTANTS } : {}),
+  };
+}
+
+function describeUndetected(mutation) {
+  if (mutation.undetectedLocations === "unavailable") {
+    return " Mutant locations unavailable: they could not be matched to this function exactly.";
+  }
+  if (!mutation.undetectedMutants?.length) return "";
+  const listed = mutation.undetectedMutants.map(entry =>
+    `line ${entry.line} ${JSON.stringify(entry.original)} -> ${JSON.stringify(entry.replacement)} (${JSON.stringify(entry.operator)}, ${entry.outcome === "survived" ? "survived" : "not reached"}${entry.changedLine ? ", changed line" : ""})`);
+  return ` Undetected mutants: ${listed.join("; ")}${mutation.undetectedOmitted ? `; and ${mutation.undetectedOmitted} more` : ""}.`;
+}
+
 function describeMutation(mutation) {
   if (mutation.evidence === "none") return " Oximut supplied no mutants for this function.";
   const outcomes = [
@@ -235,7 +265,7 @@ function describeMutation(mutation) {
     [mutation.killed, "killed"],
     [mutation.equivalent, "acknowledged equivalent"],
   ].filter(([count]) => count > 0).map(([count, outcome]) => `${count} ${outcome}`);
-  return ` Oximut mutation gate: ${mutation.failsGate ? "FAIL" : "pass"} (${outcomes.join(", ")}).`;
+  return ` Oximut mutation gate: ${mutation.failsGate ? "FAIL" : "pass"} (${outcomes.join(", ")}).` + describeUndetected(mutation);
 }
 
 const byPathLine = (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) || a.line - b.line || a.column - b.column ||
@@ -419,12 +449,16 @@ export async function analyzeChanges(options = {}) {
       throw error;
     }
     group.coveragePath = coveragePaths.get(adapter.id);
+    // Locations need both optional members; an adapter with only one gets counts alone.
+    const mutationSnapshot = group === mutationGroup && adapter.snapshotMutationEvidence && adapter.readMutants
+      ? await adapter.snapshotMutationEvidence(mutationPath, root) : undefined;
     group.report = await scanFiles({
       adapter, scanner: group.scanner, root, paths: group.files.map(file => file.path),
       coverage: group.coveragePath, mutationReport: group === mutationGroup ? mutationPath : undefined,
       threshold, env, signal, timeoutMs,
     });
     group.coverageMap = group.coveragePath ? await adapter.readCoverage(group.coveragePath) : null;
+    if (mutationSnapshot) await adapter.readMutants(mutationSnapshot, group.report.functions);
   }
 
   const functions = groups.flatMap(group => group.report.functions.map(item => ({ ...item, group })));
@@ -442,6 +476,7 @@ export async function analyzeChanges(options = {}) {
       coverageSupplied: item.group.coveragePath !== undefined, coverageMap: item.group.coverageMap,
       threshold: item.group.report.threshold, changedLines: isChangedLine(item), nested: nestedIn(item, functions),
     });
+    const mutation = item.mutation ? { ...item.mutation, ...undetectedDetails(item, isChangedLine(item)) } : undefined;
     return {
       rank: index + 1,
       language: item.group.adapter.id,
@@ -455,8 +490,8 @@ export async function analyzeChanges(options = {}) {
       crap: round(item.crap, 2),
       failsGate: item.failed,
       evidence: evidence.kind,
-      missing: evidence.statement + (item.mutation ? describeMutation(item.mutation) : ""),
-      ...(item.mutation ? { mutation: item.mutation } : {}),
+      missing: evidence.statement + (mutation ? describeMutation(mutation) : ""),
+      ...(mutation ? { mutation } : {}),
       ...(evidence.uncoveredChangedLines ? { uncoveredChangedLines: evidence.uncoveredChangedLines } : {}),
       ...(evidence.uncoveredLines ? { uncoveredLines: evidence.uncoveredLines } : {}),
       ...(evidence.unevidencedLines ? { unevidencedLines: evidence.unevidencedLines } : {}),
