@@ -22,6 +22,8 @@ Status: early. It is not published to npm; use it from a clone. MIT licensed.
 - Selects the files changed since `merge-base(base, HEAD)`: committed, staged,
   unstaged and untracked work. The default base is `HEAD`, so only
   uncommitted changes count.
+- Starts over once if a changed file is edited between the diff and the end of
+  the scan, then fails with `files_changed` rather than mix two states.
 - Groups the changed files by language and drops the ones each scanner
   would refuse or skip:
   - TypeScript (`.ts`, `.tsx`, `.mts`, `.cts`): `.d.ts` files and files under
@@ -218,7 +220,7 @@ Operator settings, read from the environment only:
 | `CRAP_AGENT_ROOT` | MCP server only: the project root. The default is the directory the client starts the server in. |
 
 Expected failures come back as results with `error.kind` set, such as
-`scanner_not_found`, `scanner_too_old`, `coverage_stale`,
+`scanner_not_found`, `scanner_too_old`, `coverage_stale`, `files_changed`,
 `invalid_scanner_output`, `scanner_timeout`, `not_a_git_repository`, `unknown_base`
 or `invalid_argument`, plus a hint. In Pi and MCP terms they are error results,
 not crashes.
