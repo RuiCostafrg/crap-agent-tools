@@ -1,5 +1,7 @@
 // Which files and lines differ between a base commit and the working tree.
 // Read-only: only git plumbing that inspects state, with optional index locks disabled.
+import { lstat } from "node:fs/promises";
+import { join } from "node:path";
 import { ToolError, run, findOnPath } from "./exec.mjs";
 
 const MAX_LIST_BYTES = 8 * 1024 * 1024;
@@ -9,10 +11,31 @@ const MAX_PATCH_BYTES = 32 * 1024 * 1024;
 const NEEDS_QUOTING = /["\\\p{Cc}]|\u{FFFD}/u;
 
 /**
+ * What identifies a file's current state without reading it, or null when the
+ * path is missing or not a regular file. Any write changes the ctime.
+ */
+async function fileStamp(root, file) {
+  try {
+    const info = await lstat(join(root, file), { bigint: true });
+    return info.isFile() ? `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether every file is still as it was when `changedFiles` read its changed lines. */
+export async function filesUnchanged(root, files) {
+  const stamps = await Promise.all(files.map(file => fileStamp(root, file.path)));
+  return files.every((file, index) => file.stamp === stamps[index]);
+}
+
+/**
  * Changed files between merge-base(base, HEAD) and the working tree, staged,
  * unstaged and untracked alike, limited to `root` and to paths `select` accepts.
  * Each file carries either `whole: true` or the changed line ranges of its new
  * side and the positions of pure deletions (the new-side line they follow).
+ * `stamp` is the file's state from just before its lines were read, null when it
+ * is not a regular file; see `filesUnchanged`.
  */
 export async function changedFiles({ root, base = "HEAD", select, env = process.env, signal }) {
   const gitPath = await findOnPath("git", env);
@@ -64,6 +87,9 @@ export async function changedFiles({ root, base = "HEAD", select, env = process.
   for (const path of untracked.stdout.toString("utf8").split("\0")) {
     if (path && select(path)) files.push({ path, status: "untracked", whole: true, ranges: [], deletions: [] });
   }
+
+  const stamps = await Promise.all(files.map(file => fileStamp(root, file.path)));
+  files.forEach((file, index) => { file.stamp = stamps[index]; });
 
   if (pathspecs.length) {
     const patch = await git(["diff", "-U0", ...diffOptions, mergeBase, "--", ...pathspecs], MAX_PATCH_BYTES);

@@ -139,6 +139,33 @@ test("scanner failures, stale coverage and timeouts", () => withFake({ "src/a.ts
   assert.ok(Date.now() - started < 10_000);
 }));
 
+test("an edit between the diff and the scan restarts the analysis", () => withFake({ "src/a.ts": SAMPLE }, async ({ r, analyze, setReport, argsLog }) => {
+  const file = path.join(r.root, "src/a.ts"), next = path.join(r.root, "next.txt");
+  await setReport(report([
+    { path: "src/a.ts", name: "simple", line: 1, end_line: 3, complexity: 1, crap: 2 },
+    { path: "src/a.ts", name: "branchy", line: 5, end_line: 12, complexity: 7, crap: 56, failed: true },
+  ]));
+  const scans = async () => (await readFile(argsLog, "utf8")).trim().split("\n").length;
+  const simpleEdited = SAMPLE.replace("a + 1", "a + 2"), branchyEdited = SAMPLE.replace("2 : 3", "2 : 4");
+
+  // The scanner sees branchy edited, while the first diff saw simple edited.
+  await r.write("src/a.ts", simpleEdited);
+  await r.write("next.txt", branchyEdited);
+  const answer = await analyze({}, { FAKE_MOVE_FROM: next, FAKE_MOVE_TO: file });
+  assert.deepEqual(answer.functions.map(item => item.name), ["branchy"]);
+  assert.equal(await scans(), 2);
+
+  // Edited during every scan: no answer rather than a wrong one, also when the scan itself fails.
+  await assert.rejects(analyze({}, { FAKE_TOUCH: file }), failsWith("files_changed"));
+  assert.equal(await scans(), 4);
+  await assert.rejects(analyze({}, { FAKE_TOUCH: file, FAKE_EXIT: "2" }), failsWith("files_changed"));
+
+  // Undisturbed files are scanned once.
+  const before = await scans();
+  await analyze();
+  assert.equal(await scans(), before + 1);
+}));
+
 test("cancellation", () => withFake({ "src/a.ts": SAMPLE }, async ({ analyze }) => {
   const controller = new AbortController();
   controller.abort();

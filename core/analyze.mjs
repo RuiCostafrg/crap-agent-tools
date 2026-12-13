@@ -4,7 +4,7 @@
 import { lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { ToolError, checkAbort, cleanText, run } from "./exec.mjs";
-import { changedFiles } from "./git.mjs";
+import { changedFiles, filesUnchanged } from "./git.mjs";
 import { locateScanner } from "./scanner.mjs";
 import { tsCrap } from "./ts-crap.mjs";
 import { readBounded } from "./adapter-util.mjs";
@@ -17,6 +17,7 @@ export const DEFAULT_LIMIT = 10;
 export const MAX_LIMIT = 50;
 export const MAX_RESULT_BYTES = 24 * 1024;
 const MAX_FILES = 1000;
+const MAX_ATTEMPTS = 2;
 const EVIDENCE_CONFIG = "crap-agent-tools.json";
 const MAX_CONFIG_BYTES = 16 * 1024;
 const MAX_REPORT_BYTES = 32 * 1024 * 1024;
@@ -351,9 +352,32 @@ async function scanFiles({ adapter, scanner, root, paths, coverage, mutationRepo
  * scannerPaths ({ typescript, csharp }), allowProjectScanner (false), timeoutMs,
  * env, signal; for tests: adapters, maxBytes.
  * A scanner is located and run only when its language has changed files.
+ * The diff and the scan must see the same files: when one is edited in between,
+ * the analysis starts over, and fails after MAX_ATTEMPTS.
  * Throws ToolError for expected failures; see `toErrorResult`.
  */
 export async function analyzeChanges(options = {}) {
+  for (let attempt = 1; ; attempt++) {
+    let seen, answer, failure;
+    try {
+      answer = await analyzeOnce(options, (root, files) => { seen = { root, files }; });
+    } catch (error) {
+      failure = error;
+    }
+    // An edit can also be why the scan failed, but a timeout is not worth waiting for twice.
+    const final = !seen || options.signal?.aborted || failure?.kind === "scanner_timeout";
+    if (final || await filesUnchanged(seen.root, seen.files)) {
+      if (failure) throw failure;
+      return answer;
+    }
+    if (attempt === MAX_ATTEMPTS) {
+      throw new ToolError("files_changed", "Changed files were edited while they were being analysed.", "Run the tool again once the edits are finished.");
+    }
+  }
+}
+
+/** One analysis. Calls `onFiles(root, files)` once the changed files are known. */
+async function analyzeOnce(options, onFiles) {
   const adapters = options.adapters ?? ADAPTERS;
   const env = options.env ?? process.env;
   const signal = options.signal;
@@ -381,14 +405,10 @@ export async function analyzeChanges(options = {}) {
       return false;
     },
   });
-  const files = [];
-  let skippedFiles = 0;
-  for (const file of diff.files) {
-    try {
-      if ((await lstat(path.join(root, file.path))).isFile()) { files.push(file); continue; }
-    } catch { /* missing from the working tree */ }
-    skippedFiles++;
-  }
+  onFiles(root, diff.files);
+  // Without a stamp the path is a symbolic link or missing from the working tree.
+  const files = diff.files.filter(file => file.stamp !== null);
+  const skippedFiles = diff.files.length - files.length;
   if (files.length > MAX_FILES) {
     throw new ToolError("diff_too_large", `${files.length} changed source files exceed the limit of ${MAX_FILES}.`,
       "Use a closer base or analyse a subdirectory.");

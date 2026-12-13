@@ -60,6 +60,7 @@ const args = process.argv.slice(2);
 const env = key => process.env["${prefix}" + key];
 if (args[0] === "--version") { process.stdout.write((env("VERSION") ?? "${name} ${version}") + "\\n"); process.exit(0); }
 if (env("ARGS_LOG")) fs.appendFileSync(env("ARGS_LOG"), JSON.stringify(args) + "\\n");
+if (env("MOVE_FROM") && fs.existsSync(env("MOVE_FROM"))) fs.renameSync(env("MOVE_FROM"), env("MOVE_TO"));
 if (env("TOUCH")) fs.appendFileSync(env("TOUCH"), " ");
 const finish = () => {
   if (env("SYNTAX") && args.includes(env("SYNTAX"))) {
