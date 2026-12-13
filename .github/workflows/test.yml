@@ -18,11 +18,18 @@ jobs:
             dotnetVersion: '0.1.0'
             dotnetSha: 3fcc96ee728f497b4c4145c791a2a4ed8a0d7a7a8e99e642f4b572bc60f13dfe
           - node: 24
-            scanners: current
+            scanners: previous
             tsVersion: '3.0.1'
             tsSha: 374fef45e239a214708ae9fa76698f838de85f67cad7f4fcafaf15b89dfde3db
             dotnetVersion: '1.0.0'
             dotnetSha: 7da50d07400a6baadcf74c14439d8f43df88e1323a941dde235386b97ba89f2e
+            piVersion: '1.7.0'
+          - node: 24
+            scanners: current
+            tsVersion: '4.1.1'
+            tsSha: 2ee8d9667a9f372325313435aa77a735162711b63158244322ea554a13de9207
+            dotnetVersion: '2.3.0'
+            dotnetSha: 1b4582a84e144ab1eb231e1b442a5d30a18a6fb55cdb7294bb341156935a066e
             piVersion: '1.7.0'
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +57,7 @@ jobs:
           fetch typescript-crap ts-crap "$TS_VERSION" "$TS_SHA" TS_CRAP_TEST_BIN
           fetch dotnet-crap dotnet-crap "$DOTNET_VERSION" "$DOTNET_SHA" DOTNET_CRAP_TEST_BIN
       - name: Fetch Pi for offline session tests
-        if: matrix.scanners == 'current'
+        if: matrix.piVersion
         env:
           PI_VERSION: ${{ matrix.piVersion }}
         run: |

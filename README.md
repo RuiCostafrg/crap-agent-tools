@@ -328,9 +328,11 @@ with Pi's own faux provider. They make no network calls and need no
 credentials. One test reaches the MCP server through Pi's built-in MCP client,
 registered for that session only, and scores a mixed TypeScript and C# change.
 Another compares mutation evidence from the direct extension and MCP. The CI
-matrix checks the minimum scanner versions and runs the full suite on Pi 1.7.0,
-ts-crap 3.0.1, and dotnet-crap 1.0.0. The current matrix exercises a report
-containing a timed-out mutant through both Pi entry points.
+matrix checks the minimum scanner versions and runs the full suite on Pi 1.7.0
+with two scanner pairs: ts-crap 3.0.1 with dotnet-crap 1.0.0, the last pair
+that exits 1 when the gate fails, and ts-crap 4.1.1 with dotnet-crap 2.3.0,
+which exit 0 by default. Both pairs exercise a report containing a timed-out
+mutant through both Pi entry points.
 
 In a separate live-model check on Pi 1.6.1, GPT-6.2-Sol chose `changed_risk`
 as its first tool call after being asked which changed functions were riskiest

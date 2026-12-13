@@ -226,7 +226,7 @@ export const tsCrap = {
       "--", ...files];
   },
 
-  // Exit 0: gate passed. Exit 1: gate failed, report still written. Anything else: no report.
+  // Exit 0: gate passed, or failed since 4.0.0. Exit 1: gate failed, report still written. Anything else: no report.
   hasReport: code => code === 0 || code === 1,
 
   /** Validate a JSON report (schema report-v1) and return only the fields this tool uses. */
