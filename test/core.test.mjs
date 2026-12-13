@@ -160,6 +160,11 @@ test("an edit between the diff and the scan restarts the analysis", () => withFa
   assert.equal(await scans(), 4);
   await assert.rejects(analyze({}, { FAKE_TOUCH: file, FAKE_EXIT: "2" }), failsWith("files_changed"));
 
+  // Cancelled after the scan, while the answer is being assembled: no answer either.
+  const controller = new AbortController();
+  const cancelling = { ...tsCrap, parseReport: (...args) => { controller.abort(); return tsCrap.parseReport(...args); } };
+  await assert.rejects(analyze({ adapters: [cancelling], signal: controller.signal }), /cancelled/);
+
   // Undisturbed files are scanned once.
   const before = await scans();
   await analyze();

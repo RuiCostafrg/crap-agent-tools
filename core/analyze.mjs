@@ -366,10 +366,10 @@ export async function analyzeChanges(options = {}) {
     }
     // An edit can also be why the scan failed, but a timeout is not worth waiting for twice.
     const final = !seen || options.signal?.aborted || failure?.kind === "scanner_timeout";
-    if (final || await filesUnchanged(seen.root, seen.files)) {
-      if (failure) throw failure;
-      return answer;
-    }
+    const settled = final || await filesUnchanged(seen.root, seen.files);
+    if (settled && failure) throw failure;
+    checkAbort(options.signal);
+    if (settled) return answer;
     if (attempt === MAX_ATTEMPTS) {
       throw new ToolError("files_changed", "Changed files were edited while they were being analysed.", "Run the tool again once the edits are finished.");
     }
@@ -405,7 +405,6 @@ async function analyzeOnce(options, onFiles) {
       return false;
     },
   });
-  onFiles(root, diff.files);
   // Without a stamp the path is a symbolic link or missing from the working tree.
   const files = diff.files.filter(file => file.stamp !== null);
   const skippedFiles = diff.files.length - files.length;
@@ -413,6 +412,7 @@ async function analyzeOnce(options, onFiles) {
     throw new ToolError("diff_too_large", `${files.length} changed source files exceed the limit of ${MAX_FILES}.`,
       "Use a closer base or analyse a subdirectory.");
   }
+  onFiles(root, diff.files);
   const groups = inScope.map(adapter => ({ adapter, files: files.filter(file => ownerOf(file.path) === adapter) }))
     .filter(group => group.files.length);
 

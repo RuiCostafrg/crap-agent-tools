@@ -2,30 +2,42 @@
 // Read-only: only git plumbing that inspects state, with optional index locks disabled.
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
-import { ToolError, run, findOnPath } from "./exec.mjs";
+import { ToolError, cleanText, run, findOnPath } from "./exec.mjs";
 
 const MAX_LIST_BYTES = 8 * 1024 * 1024;
 const MAX_PATCH_BYTES = 32 * 1024 * 1024;
+const STAMP_BATCH = 64;
 
 // Names git would quote in a patch header (or that did not decode as UTF-8); their files count as changed in full.
 const NEEDS_QUOTING = /["\\\p{Cc}]|\u{FFFD}/u;
 
 /**
  * What identifies a file's current state without reading it, or null when the
- * path is missing or not a regular file. Any write changes the ctime.
+ * path is missing or not a regular file. A write changes the ctime, so only a
+ * same-size rewrite within one timestamp tick of the filesystem goes unseen.
  */
 async function fileStamp(root, file) {
   try {
     const info = await lstat(join(root, file), { bigint: true });
     return info.isFile() ? `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : null;
-  } catch {
-    return null;
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    throw new ToolError("file_unreadable", `The changed file ${JSON.stringify(cleanText(file, 200))} could not be inspected (${cleanText(error.code ?? error.message, 80)}).`);
   }
+}
+
+/** The stamps of `files` in order, a bounded number at a time. */
+async function fileStamps(root, files) {
+  const stamps = [];
+  for (let start = 0; start < files.length; start += STAMP_BATCH) {
+    stamps.push(...await Promise.all(files.slice(start, start + STAMP_BATCH).map(file => fileStamp(root, file.path))));
+  }
+  return stamps;
 }
 
 /** Whether every file is still as it was when `changedFiles` read its changed lines. */
 export async function filesUnchanged(root, files) {
-  const stamps = await Promise.all(files.map(file => fileStamp(root, file.path)));
+  const stamps = await fileStamps(root, files);
   return files.every((file, index) => file.stamp === stamps[index]);
 }
 
@@ -88,7 +100,7 @@ export async function changedFiles({ root, base = "HEAD", select, env = process.
     if (path && select(path)) files.push({ path, status: "untracked", whole: true, ranges: [], deletions: [] });
   }
 
-  const stamps = await Promise.all(files.map(file => fileStamp(root, file.path)));
+  const stamps = await fileStamps(root, files);
   files.forEach((file, index) => { file.stamp = stamps[index]; });
 
   if (pathspecs.length) {
