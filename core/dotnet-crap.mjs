@@ -48,7 +48,7 @@ export const dotnetCrap = {
 
   defaultThreshold: DEFAULT_THRESHOLD,
 
-  // Exit 0: gate passed. Exit 1: gate failed, report still written. Exit 2: no report.
+  // Exit 0: gate passed, or failed since 2.0.0. Exit 1: gate failed, report still written. Exit 2: no report.
   hasReport: code => code === 0 || code === 1,
 
   /** Validate a JSON report and return the fields this tool uses, in ts-crap's terms. */
