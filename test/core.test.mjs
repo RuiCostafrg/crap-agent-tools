@@ -463,6 +463,26 @@ test("coverage needed to pass", () => {
   assert.equal(coverageToPass(4, 20), 0);
   assert.equal(coverageToPass(10, 10), 100);
   assert.equal(coverageToPass(11, 10), null);
+  assert.equal(coverageToPass(5, 6.6), 61);
+  assert.equal(coverageToPass(0, 0), 0);
+  for (let cc = 1; cc <= 32; cc++) {
+    const score = percent => {
+      const missed = 1 - percent / 100;
+      return cc * cc * (missed * missed * missed) + cc;
+    };
+    for (let boundary = 0; boundary <= 100; boundary++) {
+      const exact = score(boundary);
+      for (const threshold of [exact, exact - exact * Number.EPSILON]) {
+        const answer = coverageToPass(cc, threshold);
+        if (answer === null) {
+          assert.ok(score(100) > threshold);
+        } else {
+          assert.ok(score(answer) <= threshold);
+          assert.ok(answer === 0 || score(answer - 1) > threshold);
+        }
+      }
+    }
+  }
   for (const [cc, t] of [[2, 3], [5, 6], [9, 30], [3, 10]]) {
     const needed = coverageToPass(cc, t) / 100;
     assert.ok(cc * cc * (1 - needed) ** 3 + cc <= t + 1e-9, `${cc}/${t}`);

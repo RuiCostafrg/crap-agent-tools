@@ -1,0 +1,3 @@
+# Production-linked check
+
+`python3 verification/check_recommendations.py` executes the actual JS module under Node. Lean 4.35.0 accepted the draft's results for 3,233 thresholds and rejected unchanged `main` (`53bb8f1`) at complexity 5, threshold 6.6. For passing recommendations, every earlier percentage was checked and rejected. The extra intentionally wrong recommendation is rejected too. This is a finite per-output check, not a proof of Node or the entire algorithm. Other modules: scanner discovery, Git diff selection, execution, evidence attribution/formatting, Pi/MCP framing and real scanner integration were not formally checked.
