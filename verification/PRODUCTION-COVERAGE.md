@@ -1,0 +1,3 @@
+# Production-linked check
+
+`python3 verification/check_recommendations.py` runs the actual JS module under Node and the Lean model's `coverageRecommendation` on 3,233 recommendations (all 3,232 threshold pairs plus complexity 5, threshold 6.6). It compares the two outputs, checks that a deliberately wrong recommendation fails the comparison, and uses Lean 4.37.0 without `native_decide`. For every passing recommendation the Node test also checks that each earlier percentage is rejected. This is a finite cross-check of the model and Node floating-point results, not a proof of Node or the entire algorithm. Other modules: scanner discovery, Git diff selection, execution, evidence attribution/formatting, Pi/MCP framing and real scanner integration were not formally checked.

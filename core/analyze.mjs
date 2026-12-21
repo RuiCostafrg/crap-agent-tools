@@ -166,9 +166,14 @@ function nestedIn(item, all) {
 
 /** Smallest whole-percent line coverage at which the score is at or under the threshold, or null if none. */
 export function coverageToPass(complexity, threshold) {
-  if (complexity > threshold) return null;
-  const needed = 1 - Math.cbrt((threshold - complexity) / (complexity * complexity));
-  return Math.min(100, Math.max(0, Math.ceil(needed * 100 - 1e-9)));
+  // Re-evaluate the gate at each whole percent. Inverting the formula and
+  // rounding can recommend a value that the strict floating-point gate rejects.
+  for (let percent = 0; percent <= 100; percent++) {
+    const missed = 1 - percent / 100;
+    const score = complexity * complexity * (missed * missed * missed) + complexity;
+    if (score <= threshold) return percent;
+  }
+  return null;
 }
 
 const percent = fraction => `${Math.floor(fraction * 100)}%`;
