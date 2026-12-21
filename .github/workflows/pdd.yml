@@ -1,0 +1,50 @@
+name: pdd
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: pdd-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pdd:
+    name: pdd
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.20.0'
+          package-manager-cache: false
+      - name: Install pdd-kit 0.0.14
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/pdd-kit"
+          mkdir -p "$work"
+          curl --proto '=https' --proto-redir '=https' --retry 3 -fsSL \
+            https://github.com/githubnext/pdd-kit/releases/download/0.0.14/pdd-kit-0.0.14-linux-x64.tar.gz \
+            -o "$work/kit.tar.gz"
+          echo "6d462302a821f026a0dcdb345d1c297eace6e797ae51c11e7634cc31f365e0ce  $work/kit.tar.gz" | sha256sum --check
+          tar xzf "$work/kit.tar.gz" -C "$work"
+          (cd "$work/pdd-kit" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+          echo "PDD_KIT=$work/pdd-kit/bin/pdd-kit.mjs" >> "$GITHUB_ENV"
+      - name: Install pinned Lean 4.37.0
+        run: |
+          set -euo pipefail
+          node "$PDD_KIT" tool lean install
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check coverage proofs and production binding
+        run: |
+          set -euo pipefail
+          if grep -RInE '\b(sorry|admit|native_decide)\b' --include='*.lean' verification; then
+            echo "Forbidden proof shortcut found" >&2
+            exit 1
+          fi
+          lean --version
+          python3 verification/check_loop.py --lean lean
+          python3 verification/check_recommendations.py --lean lean

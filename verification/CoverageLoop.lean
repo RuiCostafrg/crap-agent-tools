@@ -1,3 +1,5 @@
+set_option maxRecDepth 10000
+
 /-- Translation of the source-bound forward loop; fuel is its remaining length. -/
 def scan (ok : Nat → Bool) (start : Nat) : Nat → Option Nat
   | 0 => none
@@ -64,7 +66,7 @@ def coverageRecommendation (complexity threshold : Float) : Option Nat :=
     decide (complexity * complexity * (missed * missed * missed) + complexity ≤ threshold))
     0 101
 
-example : coverageRecommendation 5 6.6 = some 61 := by native_decide
+example : coverageRecommendation 5 6.6 = some 61 := by decide
 
 theorem scan_matches_least_passing_spec (ok : Nat → Bool) (fuel start p : Nat) :
     scan ok start fuel = some p ↔

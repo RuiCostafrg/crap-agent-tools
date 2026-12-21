@@ -1,3 +1,5 @@
+set_option maxRecDepth 10000
+
 /-- Pick the first passing candidate in the listed order. -/
 def firstPass (ok : Nat → Bool) : List Nat → Option Nat
   | [] => none
@@ -34,5 +36,5 @@ def gate (cc threshold : Float) (percent : Nat) : Bool :=
   let missed := 1 - percent.toFloat / 100
   decide (cc * cc * (missed * missed * missed) + cc ≤ threshold)
 
-example : firstPass (gate 5 6.6) (List.range 101) = some 61 := by native_decide
-example : firstPass (gate 5 6.6) [60] = none := by native_decide
+example : firstPass (gate 5 6.6) (List.range 101) = some 61 := by decide
+example : firstPass (gate 5 6.6) [60] = none := by decide
